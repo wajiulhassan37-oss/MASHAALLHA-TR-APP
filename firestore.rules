@@ -174,6 +174,20 @@ service cloud.firestore {
              data.nextEmployeeSeq is int && data.nextEmployeeSeq >= 1 && data.nextEmployeeSeq <= 1000000;
     }
 
+    function isValidStaffSubmission(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.submittedByAuthUid is string && data.submittedByAuthUid.size() >= 1 && data.submittedByAuthUid.size() <= 128 &&
+             data.submittedByManagerId is string && data.submittedByManagerId.size() >= 1 && data.submittedByManagerId.size() <= 128 &&
+             data.submittedByName is string && data.submittedByName.size() >= 1 && data.submittedByName.size() <= 80 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.mobile is string && data.mobile.size() <= 25 &&
+             data.proposedSalaryPkr is number && data.proposedSalaryPkr >= 0 && data.proposedSalaryPkr <= 10000000 &&
+             data.joiningDate is string && data.joiningDate.size() == 10 &&
+             data.status in ['PENDING', 'SYNCED'] &&
+             data.assignedEmployeeId is string && data.assignedEmployeeId.size() <= 128 &&
+             data.assignedEmployeeCode is string && data.assignedEmployeeCode.size() <= 20;
+    }
+
     // Hashed Manager Login lookup (docId = SHA-256 of normalized mobile + password)
     match /manager_logins/{loginToken} {
       allow get: if isSignedIn() && isValidLoginToken(loginToken);
@@ -251,6 +265,36 @@ service cloud.firestore {
                          incoming().userId == existing().userId &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['companyName', 'staff', 'updatedAt']);
         allow delete: if isOwner(userId) && rosterId == 'current';
+      }
+
+      match /staff_submissions/{submissionId} {
+        allow get: if isValidId(submissionId) && (isOwner(userId) || isActiveManager(userId));
+        allow list: if isOwner(userId) || (isSignedIn() && resource.data.submittedByAuthUid == request.auth.uid);
+        allow create: if isValidId(submissionId) && (isOwner(userId) || isActiveManager(userId)) &&
+                         incoming().keys().hasAll([
+                           'userId', 'submittedByAuthUid', 'submittedByManagerId', 'submittedByName',
+                           'name', 'mobile', 'proposedSalaryPkr', 'joiningDate', 'status',
+                           'assignedEmployeeId', 'assignedEmployeeCode', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'submittedByAuthUid', 'submittedByManagerId', 'submittedByName',
+                           'name', 'mobile', 'proposedSalaryPkr', 'joiningDate', 'status',
+                           'assignedEmployeeId', 'assignedEmployeeCode', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().submittedByAuthUid == request.auth.uid &&
+                         incoming().status == 'PENDING' &&
+                         incoming().assignedEmployeeId == '' &&
+                         incoming().assignedEmployeeCode == '' &&
+                         isValidStaffSubmission(incoming(), userId) &&
+                         isValidServerTimestamps(incoming(), true);
+        allow update: if isOwner(userId) && isValidId(submissionId) &&
+                         isValidStaffSubmission(incoming(), userId) &&
+                         isValidServerTimestamps(incoming(), false) &&
+                         incoming().userId == existing().userId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'assignedEmployeeId', 'assignedEmployeeCode', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(submissionId);
       }
 
       match /daily_attendance/{dateIso} {

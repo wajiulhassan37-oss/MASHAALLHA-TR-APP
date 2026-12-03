@@ -18,6 +18,7 @@ import com.example.domain.PaymentTransaction
 import com.example.domain.PaymentTransactionType
 import com.example.domain.PayrollCalculator
 import com.example.domain.PayrollEntry
+import com.example.domain.StaffSubmission
 import com.example.domain.TeamRosterDoc
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -26,6 +27,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -36,15 +38,31 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Locale
+
+data class AdminSyncSummary(
+    val importedStaffCount: Int,
+    val totalEmployees: Int,
+    val reconciledAttendanceCount: Int
+)
+
+data class ManagerSyncSummary(
+    val totalStaffCount: Int,
+    val pendingSubmissionCount: Int,
+    val monthRecords: List<AttendanceRecord>
+)
 
 class AttendanceRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth
 ) {
+    private val importMutex = Mutex()
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
@@ -1500,7 +1518,8 @@ class AttendanceRepository(
 
     suspend fun fetchMonthDailyAttendance(
         adminUid: String,
-        monthKey: String
+        monthKey: String,
+        source: Source = Source.DEFAULT
     ): Result<List<AttendanceRecord>> {
         val path = "users/$adminUid/daily_attendance"
         return try {
@@ -1511,7 +1530,7 @@ class AttendanceRepository(
             val docs = coroutineScope {
                 workingDates.map { dateIso ->
                     async {
-                        val snap = col.document(dateIso).get().await()
+                        val snap = col.document(dateIso).get(source).await()
                         if (snap.exists()) {
                             snap.toObject(
                                 DailyAttendanceDoc::class.java,
@@ -1527,6 +1546,383 @@ class AttendanceRepository(
                 }
             }
             Result.success(records)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeAdminStaffSubmissions(adminUid: String): Flow<List<StaffSubmission>> {
+        val path = "users/$adminUid/staff_submissions"
+        return safeSnapshotFlow(
+            userId = adminUid,
+            path = path,
+            requireOwnerUid = true,
+            upstream = db.collection("users").document(adminUid)
+                .collection("staff_submissions")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        StaffSubmission::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+        )
+    }
+
+    fun observeManagerStaffSubmissions(
+        adminUid: String,
+        managerAuthUid: String
+    ): Flow<List<StaffSubmission>> {
+        val path = "users/$adminUid/staff_submissions"
+        return safeSnapshotFlow(
+            userId = adminUid,
+            path = path,
+            requireOwnerUid = false,
+            upstream = db.collection("users").document(adminUid)
+                .collection("staff_submissions")
+                .whereEqualTo("submittedByAuthUid", managerAuthUid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        StaffSubmission::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    ).sortedByDescending { it.createdAt?.seconds ?: 0L }
+                }
+        )
+    }
+
+    suspend fun submitNewStaffAsManager(
+        adminUid: String,
+        managerId: String,
+        managerName: String,
+        name: String,
+        mobile: String,
+        proposedSalaryPkr: Double,
+        joiningDate: String
+    ): Result<Unit> {
+        val path = "users/$adminUid/staff_submissions"
+        return try {
+            val authUid = requireSignedInUid()
+            val cleanName = name.trim()
+            val cleanMobile = mobile.trim()
+            val cleanJoining = joiningDate.trim()
+            val cleanManagerName = managerName.trim().ifBlank { "Manager" }.take(80)
+            require(cleanName.length in 1..80) { "Staff name must be 1 to 80 characters." }
+            require(cleanMobile.length <= 25) { "Mobile number must be 25 characters or less." }
+            require(proposedSalaryPkr in 0.0..10_000_000.0) { "Proposed salary must be valid." }
+            require(PayrollCalculator.isValidDisplayDate(cleanJoining)) {
+                "Joining date must be DD-MM-YYYY."
+            }
+
+            val docRef = db.collection("users").document(adminUid)
+                .collection("staff_submissions").document()
+            docRef.set(
+                mapOf(
+                    "userId" to adminUid,
+                    "submittedByAuthUid" to authUid,
+                    "submittedByManagerId" to managerId.ifBlank { "manager" }.take(128),
+                    "submittedByName" to cleanManagerName,
+                    "name" to cleanName,
+                    "mobile" to cleanMobile,
+                    "proposedSalaryPkr" to PayrollCalculator.round2(proposedSalaryPkr),
+                    "joiningDate" to cleanJoining,
+                    "status" to "PENDING",
+                    "assignedEmployeeId" to "",
+                    "assignedEmployeeCode" to "",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncPendingStaffSubmissionsToAdmin(
+        adminUid: String,
+        forceServer: Boolean = false
+    ): Result<Int> {
+        val path = "users/$adminUid/staff_submissions"
+        return try {
+            importMutex.withLock {
+                val uid = requireUserId(adminUid)
+                val source = if (forceServer) Source.SERVER else Source.DEFAULT
+                val userDoc = db.collection("users").document(uid)
+                val pendingSnap = userDoc.collection("staff_submissions")
+                    .whereEqualTo("status", "PENDING")
+                    .get(source)
+                    .await()
+                val pendingDocs = pendingSnap.toObjects(
+                    StaffSubmission::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+                if (pendingDocs.isEmpty()) {
+                    return@withLock Result.success(0)
+                }
+
+                val employeesSnap = userDoc.collection("employees").get(source).await()
+                val existingEmployees = employeesSnap.toObjects(
+                    Employee::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                ).toMutableList()
+
+                val settingsRef = userDoc.collection("settings").document("company")
+                val settingsSnap = settingsRef.get(source).await()
+                val companyName = if (settingsSnap.exists()) {
+                    settingsSnap.getString("companyName").orEmpty().ifBlank { "MashaAllah Traders" }
+                } else {
+                    "MashaAllah Traders"
+                }
+
+                val maxExistingSeq = existingEmployees.mapNotNull { emp ->
+                    emp.employeeCode.removePrefix("MT-").toLongOrNull()
+                }.maxOrNull() ?: 0L
+                val currentSettingSeq = if (settingsSnap.exists()) {
+                    settingsSnap.getLong("nextEmployeeSeq") ?: 1L
+                } else {
+                    1L
+                }
+                var nextSeq = maxOf(currentSettingSeq, maxExistingSeq + 1L)
+
+                val batch = db.batch()
+                var importedCount = 0
+                for (sub in pendingDocs) {
+                    if (sub.id.isBlank() || sub.name.isBlank()) continue
+                    val employeeCode = String.format(Locale.US, "MT-%03d", nextSeq)
+                    nextSeq += 1L
+                    val empRef = userDoc.collection("employees").document()
+                    val cleanName = sub.name.trim().take(80)
+                    val cleanMobile = sub.mobile.trim().take(25)
+                    val cleanJoining = sub.joiningDate.trim().take(10)
+                    val cleanSalary = PayrollCalculator.round2(sub.proposedSalaryPkr.coerceIn(0.0, 10_000_000.0))
+
+                    batch.set(
+                        empRef,
+                        mapOf(
+                            "userId" to uid,
+                            "employeeCode" to employeeCode,
+                            "name" to cleanName,
+                            "mobile" to cleanMobile,
+                            "basicSalaryPkr" to cleanSalary,
+                            "joiningDate" to cleanJoining,
+                            "active" to true,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    batch.update(
+                        userDoc.collection("staff_submissions").document(sub.id),
+                        mapOf(
+                            "status" to "SYNCED",
+                            "assignedEmployeeId" to empRef.id,
+                            "assignedEmployeeCode" to employeeCode,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    existingEmployees.add(
+                        Employee(
+                            id = empRef.id,
+                            userId = uid,
+                            employeeCode = employeeCode,
+                            name = cleanName,
+                            mobile = cleanMobile,
+                            basicSalaryPkr = cleanSalary,
+                            joiningDate = cleanJoining,
+                            active = true
+                        )
+                    )
+                    importedCount += 1
+                }
+
+                if (importedCount == 0) {
+                    return@withLock Result.success(0)
+                }
+
+                if (settingsSnap.exists()) {
+                    batch.update(
+                        settingsRef,
+                        mapOf(
+                            "nextEmployeeSeq" to nextSeq,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                } else {
+                    batch.set(
+                        settingsRef,
+                        mapOf(
+                            "userId" to uid,
+                            "companyName" to companyName.take(80),
+                            "nextEmployeeSeq" to nextSeq,
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                batch.commit().await()
+
+                syncTeamRoster(uid, companyName, existingEmployees)
+                Result.success(importedCount)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncAdminFromServer(
+        adminUid: String,
+        monthKey: String
+    ): Result<AdminSyncSummary> {
+        val path = "users/$adminUid"
+        return try {
+            val uid = requireUserId(adminUid)
+            withTimeoutOrNull(4000L) {
+                db.waitForPendingWrites().await()
+            }
+
+            val importedCount = syncPendingStaffSubmissionsToAdmin(uid, forceServer = true).getOrThrow()
+
+            val userDoc = db.collection("users").document(uid)
+            val employeesSnap = userDoc.collection("employees").get(Source.SERVER).await()
+            val freshEmployees = employeesSnap.toObjects(
+                Employee::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).sortedBy { it.employeeCode }
+
+            val settingsSnap = userDoc.collection("settings").document("company").get(Source.SERVER).await()
+            val companyName = if (settingsSnap.exists()) {
+                settingsSnap.getString("companyName").orEmpty().ifBlank { "MashaAllah Traders" }
+            } else {
+                "MashaAllah Traders"
+            }
+
+            // Reconcile any Manager-marked daily_attendance docs against attendance collection on server
+            val dailyDocs = userDoc.collection("daily_attendance")
+                .whereEqualTo("monthKey", monthKey)
+                .get(Source.SERVER)
+                .await()
+                .toObjects(
+                    DailyAttendanceDoc::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            val attSnap = userDoc.collection("attendance")
+                .whereEqualTo("monthKey", monthKey)
+                .get(Source.SERVER)
+                .await()
+            val existingAttMap = attSnap.toObjects(
+                AttendanceRecord::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).associateBy { it.id }
+
+            var reconciled = 0
+            val attCol = userDoc.collection("attendance")
+            val reconcileOps = mutableListOf<Pair<com.google.firebase.firestore.DocumentReference, Map<String, Any>>>()
+            for (dayDoc in dailyDocs) {
+                if (PayrollCalculator.isFriday(dayDoc.dateIso)) continue
+                for (mark in dayDoc.marks) {
+                    if (mark.employeeId.isBlank()) continue
+                    val docId = "${dayDoc.dateIso}_${mark.employeeId}"
+                    val existing = existingAttMap[docId]
+                    if (existing == null) {
+                        reconcileOps.add(
+                            attCol.document(docId) to mapOf(
+                                "userId" to uid,
+                                "employeeId" to mark.employeeId,
+                                "employeeCode" to mark.employeeCode.trim().take(20),
+                                "employeeName" to mark.employeeName.trim().take(80),
+                                "dateIso" to dayDoc.dateIso,
+                                "monthKey" to dayDoc.monthKey,
+                                "status" to mark.status,
+                                "note" to mark.note.trim().take(200),
+                                "createdAt" to FieldValue.serverTimestamp(),
+                                "updatedAt" to FieldValue.serverTimestamp()
+                            )
+                        )
+                    }
+                }
+            }
+            if (reconcileOps.isNotEmpty()) {
+                for (chunk in reconcileOps.chunked(400)) {
+                    val batch = db.batch()
+                    for ((ref, payload) in chunk) {
+                        batch.set(ref, payload)
+                    }
+                    batch.commit().await()
+                }
+                reconciled = reconcileOps.size
+            }
+
+            syncTeamRoster(uid, companyName, freshEmployees)
+            Result.success(
+                AdminSyncSummary(
+                    importedStaffCount = importedCount,
+                    totalEmployees = freshEmployees.size,
+                    reconciledAttendanceCount = reconciled
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncManagerFromServer(
+        adminUid: String,
+        managerAuthUid: String,
+        monthKey: String
+    ): Result<ManagerSyncSummary> {
+        val path = "users/$adminUid"
+        return try {
+            requireSignedInUid()
+            withTimeoutOrNull(4000L) {
+                db.waitForPendingWrites().await()
+            }
+
+            val rosterSnap = db.collection("users").document(adminUid)
+                .collection("team_roster").document("current")
+                .get(Source.SERVER)
+                .await()
+            val roster = if (rosterSnap.exists()) {
+                rosterSnap.toObject(
+                    TeamRosterDoc::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )
+            } else null
+
+            val subsSnap = db.collection("users").document(adminUid)
+                .collection("staff_submissions")
+                .whereEqualTo("submittedByAuthUid", managerAuthUid)
+                .get(Source.SERVER)
+                .await()
+            val pendingCount = subsSnap.toObjects(
+                StaffSubmission::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).count { it.status == "PENDING" }
+
+            val monthRecords = fetchMonthDailyAttendance(
+                adminUid = adminUid,
+                monthKey = monthKey,
+                source = Source.SERVER
+            ).getOrThrow()
+
+            Result.success(
+                ManagerSyncSummary(
+                    totalStaffCount = roster?.staff?.size ?: 0,
+                    pendingSubmissionCount = pendingCount,
+                    monthRecords = monthRecords
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

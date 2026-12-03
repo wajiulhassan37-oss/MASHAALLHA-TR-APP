@@ -20,6 +20,7 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Badge
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.Groups
@@ -29,10 +30,12 @@ import androidx.compose.material.icons.filled.MoneyOff
 import androidx.compose.material.icons.filled.Paid
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.PendingActions
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Weekend
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -66,6 +69,10 @@ import com.example.ui.theme.StatusUnpaidLeaveFg
 @Composable
 fun DashboardScreen(
     snapshot: AppDataSnapshot,
+    isOnline: Boolean = true,
+    isSyncing: Boolean = false,
+    lastSyncText: String = "Auto-sync active (Every 30m)",
+    onSyncNow: () -> Unit = {},
     onNavigateDailyAttendance: () -> Unit,
     onNavigateAttendanceHistory: () -> Unit,
     onNavigateEmployees: () -> Unit,
@@ -76,6 +83,7 @@ fun DashboardScreen(
     val isAdmin = snapshot.role == UserRole.ADMIN
     val metrics = snapshot.dashboardMetrics
     val monthInfo = metrics.currentMonthInfo
+    val pendingSubmissionsCount = snapshot.staffSubmissions.count { it.status == "PENDING" }
 
     Column(
         modifier = Modifier
@@ -181,6 +189,78 @@ fun DashboardScreen(
             }
         }
 
+        // Internet Cloud Sync Card
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CloudSync,
+                        contentDescription = null,
+                        tint = if (isOnline) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.error
+                        }
+                    )
+                    Column {
+                        Text(
+                            text = if (pendingSubmissionsCount > 0) {
+                                if (isAdmin) "$pendingSubmissionsCount Manager Staff Pending Sync"
+                                else "$pendingSubmissionsCount New Staff Waiting Sync"
+                            } else {
+                                lastSyncText
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (!isOnline) {
+                                "Internet OFF · Will auto-sync when internet turns ON"
+                            } else if (isAdmin) {
+                                "Auto-syncs on internet ON & every 30 min · Tap Sync anytime"
+                            } else {
+                                "Auto-syncs to Main Admin on internet ON & every 30 min"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                OutlinedButton(
+                    enabled = !isSyncing,
+                    onClick = onSyncNow,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier.testTag("dashboard_sync_button")
+                ) {
+                    if (isSyncing) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                    }
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text(if (isSyncing) "Syncing" else "Sync Now")
+                }
+            }
+        }
+
         // Attendance KPI Grid
         Text(
             text = "Today's Staff Overview",
@@ -191,7 +271,7 @@ fun DashboardScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .clickable(onClick = if (isAdmin) onNavigateEmployees else onNavigateDailyAttendance)
+                .clickable(onClick = onNavigateEmployees)
                 .testTag("dashboard_total_staff_card"),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
             elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
@@ -253,7 +333,7 @@ fun DashboardScreen(
                 badgeBg = MaterialTheme.colorScheme.primaryContainer,
                 badgeFg = MaterialTheme.colorScheme.onPrimaryContainer,
                 modifier = Modifier.weight(1f),
-                onClick = if (isAdmin) onNavigateEmployees else onNavigateDailyAttendance
+                onClick = onNavigateEmployees
             )
             DashboardKpiCard(
                 title = if (metrics.todayIsFriday) "Friday Holiday" else "Today Present",
@@ -427,6 +507,23 @@ fun DashboardScreen(
                     Text("Mark Attendance", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 OutlinedButton(
+                    onClick = onNavigateEmployees,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("quick_add_staff_button"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Filled.Groups, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text("Staff / Add New", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
                     onClick = onNavigateAttendanceHistory,
                     modifier = Modifier
                         .weight(1f)
@@ -438,18 +535,18 @@ fun DashboardScreen(
                     Spacer(modifier = Modifier.size(6.dp))
                     Text("History", maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-            }
-            OutlinedButton(
-                onClick = onNavigateReports,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("quick_reports_button"),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(Icons.Filled.Assessment, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.size(8.dp))
-                Text("Attendance Reports (PDF & Excel)")
+                OutlinedButton(
+                    onClick = onNavigateReports,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("quick_reports_button"),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(Icons.Filled.Assessment, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.size(6.dp))
+                    Text("Reports (PDF)", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
 

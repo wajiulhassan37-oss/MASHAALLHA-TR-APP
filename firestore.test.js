@@ -412,4 +412,137 @@ test("Manager role lifecycle: Admin creates, Manager claims with valid token, ma
 
   await assertFails(managerDb.doc(`users/${ADMIN_UID}/team_roster/current`).get());
   await assertFails(managerDb.doc(`users/${ADMIN_UID}/daily_attendance/2026-12-03`).get());
+  await assertFails(
+    managerDb.doc(`users/${ADMIN_UID}/staff_submissions/sub_after_disable`).set({
+      userId: ADMIN_UID,
+      submittedByAuthUid: MANAGER_UID,
+      submittedByManagerId: "mgr_1",
+      submittedByName: "Bilal Manager",
+      name: "Blocked Staff",
+      mobile: "",
+      proposedSalaryPkr: 0,
+      joiningDate: "03-12-2026",
+      status: "PENDING",
+      assignedEmployeeId: "",
+      assignedEmployeeCode: "",
+      createdAt: new Date(Date.now() - 200),
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});
+
+test("Manager can submit new staff over internet and Admin can sync & assign employee code", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const managerDb = testEnv.authenticatedContext(MANAGER_UID).firestore();
+  const otherDb = testEnv.authenticatedContext(OTHER_UID).firestore();
+  const created = new Date(Date.now() - 10000);
+
+  // Admin creates manager_logins and Manager claims membership
+  await assertSucceeds(
+    adminDb.doc(`manager_logins/${VALID_TOKEN}`).set({
+      adminUid: ADMIN_UID,
+      managerId: "mgr_1",
+      managerName: "Bilal Manager",
+      mobile: "03001234567",
+      companyName: "MashaAllah Traders",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    managerDb.doc(`users/${ADMIN_UID}/manager_memberships/${MANAGER_UID}`).set({
+      adminUid: ADMIN_UID,
+      memberUid: MANAGER_UID,
+      managerId: "mgr_1",
+      managerName: "Bilal Manager",
+      loginToken: VALID_TOKEN,
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Active Manager submits a new staff member
+  await assertSucceeds(
+    managerDb.doc(`users/${ADMIN_UID}/staff_submissions/sub_1`).set({
+      userId: ADMIN_UID,
+      submittedByAuthUid: MANAGER_UID,
+      submittedByManagerId: "mgr_1",
+      submittedByName: "Bilal Manager",
+      name: "Hamza Khan",
+      mobile: "03019876543",
+      proposedSalaryPkr: 25000,
+      joiningDate: "03-12-2026",
+      status: "PENDING",
+      assignedEmployeeId: "",
+      assignedEmployeeCode: "",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Manager can list only their own submissions (scoped query)
+  await assertSucceeds(
+    managerDb
+      .collection(`users/${ADMIN_UID}/staff_submissions`)
+      .where("submittedByAuthUid", "==", MANAGER_UID)
+      .get()
+  );
+
+  // Manager cannot list unscoped all submissions or forge SYNCED status
+  await assertFails(managerDb.collection(`users/${ADMIN_UID}/staff_submissions`).get());
+  await assertFails(
+    managerDb.doc(`users/${ADMIN_UID}/staff_submissions/sub_forged`).set({
+      userId: ADMIN_UID,
+      submittedByAuthUid: MANAGER_UID,
+      submittedByManagerId: "mgr_1",
+      submittedByName: "Bilal Manager",
+      name: "Fake Synced",
+      mobile: "",
+      proposedSalaryPkr: 0,
+      joiningDate: "03-12-2026",
+      status: "SYNCED",
+      assignedEmployeeId: "emp_99",
+      assignedEmployeeCode: "MT-099",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Random user cannot create or list
+  await assertFails(
+    otherDb
+      .collection(`users/${ADMIN_UID}/staff_submissions`)
+      .where("submittedByAuthUid", "==", MANAGER_UID)
+      .get()
+  );
+  await assertFails(
+    otherDb.doc(`users/${ADMIN_UID}/staff_submissions/sub_other`).set({
+      userId: ADMIN_UID,
+      submittedByAuthUid: OTHER_UID,
+      submittedByManagerId: "mgr_x",
+      submittedByName: "Other",
+      name: "Attacker",
+      mobile: "",
+      proposedSalaryPkr: 0,
+      joiningDate: "03-12-2026",
+      status: "PENDING",
+      assignedEmployeeId: "",
+      assignedEmployeeCode: "",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Admin can list all staff_submissions and mark SYNCED with MT-002
+  await assertSucceeds(adminDb.collection(`users/${ADMIN_UID}/staff_submissions`).get());
+  await assertSucceeds(
+    adminDb.doc(`users/${ADMIN_UID}/staff_submissions/sub_1`).update({
+      status: "SYNCED",
+      assignedEmployeeId: "emp_2",
+      assignedEmployeeCode: "MT-002",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
 });

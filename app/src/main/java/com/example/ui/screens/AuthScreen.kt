@@ -95,29 +95,35 @@ fun AuthScreen(
     var isLoading by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
+    // Admin password gate field
+    var adminPassword by remember { mutableStateOf("") }
+    var showAdminPassword by remember { mutableStateOf(false) }
+
     // Manager login fields
     var managerMobile by remember { mutableStateOf("") }
     var managerPassword by remember { mutableStateOf("") }
     var showPassword by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            onAuthSuccess = {
-                val uid = Firebase.auth.currentUser?.uid
-                if (!uid.isNullOrBlank()) {
-                    val restored = sessionStore.loadSessionForUid(uid) ?: AppSession(
-                        role = UserRole.ADMIN,
-                        authUid = uid,
-                        adminUid = uid
-                    )
-                    onSessionAuthenticated(restored)
-                }
-            },
-            onUnauthenticated = {},
-            scope = scope
-        )
+        if (sessionStore.hasSavedSession()) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                onAuthSuccess = {
+                    val uid = Firebase.auth.currentUser?.uid
+                    val restored = if (!uid.isNullOrBlank()) {
+                        sessionStore.loadSessionForUid(uid)
+                    } else {
+                        null
+                    }
+                    if (restored != null) {
+                        onSessionAuthenticated(restored)
+                    }
+                },
+                onUnauthenticated = {},
+                scope = scope
+            )
+        }
     }
 
     Box(
@@ -230,13 +236,58 @@ fun AuthScreen(
                                 text = "Real-time cloud sync & encrypted backup via Firebase"
                             )
 
+                            Spacer(modifier = Modifier.height(10.dp))
+                            OutlinedTextField(
+                                value = adminPassword,
+                                onValueChange = { adminPassword = it; errorMessage = null },
+                                label = { Text("Admin Password") },
+                                placeholder = { Text("Enter owner password") },
+                                leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                visualTransformation = if (showAdminPassword) {
+                                    VisualTransformation.None
+                                } else {
+                                    PasswordVisualTransformation()
+                                },
+                                trailingIcon = {
+                                    IconButton(onClick = { showAdminPassword = !showAdminPassword }) {
+                                        Icon(
+                                            imageVector = if (showAdminPassword) {
+                                                Icons.Filled.VisibilityOff
+                                            } else {
+                                                Icons.Filled.Visibility
+                                            },
+                                            contentDescription = if (showAdminPassword) {
+                                                "Hide admin password"
+                                            } else {
+                                                "Show admin password"
+                                            }
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_login_password_input")
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Multi-phone tip: Use the same Owner Gmail on Admin phones. Use the Manager tab on staff phones so data syncs to Main Admin.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
                             if (errorMessage != null) {
                                 ErrorBanner(errorMessage!!)
                             }
 
-                            Spacer(modifier = Modifier.height(20.dp))
+                            Spacer(modifier = Modifier.height(18.dp))
                             Button(
                                 onClick = {
+                                    if (!ManagerAuthUtils.verifyAdminPassword(adminPassword)) {
+                                        errorMessage = "Incorrect Admin password. Enter the owner password to sign in as Admin."
+                                        return@Button
+                                    }
                                     errorMessage = null
                                     isLoading = true
                                     onGoogleSignInClicked(
@@ -245,7 +296,8 @@ fun AuthScreen(
                                         onAuthSuccess = {
                                             isLoading = false
                                             val uid = Firebase.auth.currentUser?.uid
-                                            if (!uid.isNullOrBlank()) {
+                                            if (!uid.isNullOrBlank() && ManagerAuthUtils.verifyAdminPassword(adminPassword)) {
+                                                adminPassword = ""
                                                 sessionStore.saveAdminSession(uid)
                                                 onSessionAuthenticated(
                                                     AppSession(
@@ -254,6 +306,8 @@ fun AuthScreen(
                                                         adminUid = uid
                                                     )
                                                 )
+                                            } else {
+                                                errorMessage = "Admin verification failed. Please try again."
                                             }
                                         },
                                         onAuthError = { msg ->

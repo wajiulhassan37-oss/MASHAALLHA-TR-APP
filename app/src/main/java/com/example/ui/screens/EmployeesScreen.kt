@@ -18,16 +18,19 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.PersonOff
 import androidx.compose.material.icons.filled.PersonOutline
 import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -36,6 +39,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,11 +58,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.domain.Employee
 import com.example.domain.PayrollCalculator
+import com.example.domain.StaffSubmission
 import com.example.ui.components.EmptyStateCard
 import com.example.ui.components.StatusChip
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.StatusAbsentBg
 import com.example.ui.theme.StatusAbsentFg
+import com.example.ui.theme.StatusPaidLeaveBg
+import com.example.ui.theme.StatusPaidLeaveFg
 import com.example.ui.theme.StatusPresentBg
 import com.example.ui.theme.StatusPresentFg
 
@@ -68,6 +75,10 @@ private enum class EmployeeFilter { ACTIVE, INACTIVE, ALL }
 fun EmployeesScreen(
     employees: List<Employee>,
     isBusy: Boolean,
+    isManagerMode: Boolean = false,
+    staffSubmissions: List<StaffSubmission> = emptyList(),
+    isSyncing: Boolean = false,
+    onSyncNow: () -> Unit = {},
     onAddEmployee: (name: String, mobile: String, salary: Double, joiningDate: String, onDone: () -> Unit) -> Unit,
     onUpdateEmployee: (id: String, name: String, mobile: String, salary: Double, joiningDate: String, active: Boolean, onDone: () -> Unit) -> Unit,
     onToggleActive: (Employee) -> Unit
@@ -94,12 +105,127 @@ fun EmployeesScreen(
         }
     }
 
+    val pendingSubmissions = remember(staffSubmissions) {
+        staffSubmissions.filter { it.status == "PENDING" }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 92.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (isManagerMode || pendingSubmissions.isNotEmpty()) {
+                item {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                        )
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CloudSync,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = if (isManagerMode) {
+                                            "Manager Staff Sync"
+                                        } else {
+                                            "Pending Sync from Manager (${pendingSubmissions.size})"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                OutlinedButton(
+                                    enabled = !isSyncing,
+                                    onClick = onSyncNow,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.testTag("staff_sync_now_button")
+                                ) {
+                                    if (isSyncing) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    }
+                                    Spacer(modifier = Modifier.size(6.dp))
+                                    Text(if (isSyncing) "Syncing..." else "Sync Now")
+                                }
+                            }
+                            Text(
+                                text = if (isManagerMode) {
+                                    "New staff added here uploads to cloud and automatically syncs into Main Admin's staff list when Admin is online."
+                                } else {
+                                    "${pendingSubmissions.size} staff submitted by Manager. Tap Sync Now to import immediately."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (pendingSubmissions.isNotEmpty()) {
+                items(pendingSubmissions, key = { "pending_${it.id}" }) { sub ->
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = sub.name,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Joined: ${sub.joiningDate}" +
+                                        if (sub.mobile.isNotBlank()) " · ${sub.mobile}" else "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "Added by ${sub.submittedByName}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            StatusChip(
+                                text = "Pending Sync",
+                                bg = StatusPaidLeaveBg,
+                                fg = StatusPaidLeaveFg
+                            )
+                        }
+                    }
+                }
+            }
+
             item {
                 OutlinedTextField(
                     value = searchQuery,
@@ -139,13 +265,17 @@ fun EmployeesScreen(
                 }
             }
 
-            if (filteredEmployees.isEmpty()) {
+            if (filteredEmployees.isEmpty() && pendingSubmissions.isEmpty()) {
                 item {
                     EmptyStateCard(
                         icon = Icons.Filled.Groups,
                         title = if (employees.isEmpty()) "No Staff Added Yet" else "No Matching Staff",
                         subtitle = if (employees.isEmpty()) {
-                            "Add your MashaAllah Traders staff with their monthly basic salary in PKR to begin marking daily attendance."
+                            if (isManagerMode) {
+                                "Tap + to add a new staff member and sync to Main Admin, or tap Sync Now."
+                            } else {
+                                "Add your MashaAllah Traders staff with their monthly basic salary in PKR to begin marking daily attendance."
+                            }
                         } else {
                             "Try adjusting your search or filter."
                         },
@@ -154,7 +284,7 @@ fun EmployeesScreen(
                                 Button(onClick = { showAddDialog = true }) {
                                     Icon(Icons.Filled.Add, contentDescription = null)
                                     Spacer(modifier = Modifier.size(6.dp))
-                                    Text("Add First Employee")
+                                    Text(if (isManagerMode) "Add New Staff" else "Add First Employee")
                                 }
                             }
                         } else null
@@ -164,6 +294,7 @@ fun EmployeesScreen(
                 items(filteredEmployees, key = { it.id }) { emp ->
                     EmployeeCard(
                         employee = emp,
+                        showSalaryAndAdminActions = !isManagerMode,
                         onEdit = { editingEmployee = emp },
                         onToggleActive = { confirmingToggleEmployee = emp }
                     )
@@ -180,14 +311,15 @@ fun EmployeesScreen(
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary
         ) {
-            Icon(Icons.Filled.Add, contentDescription = "Add Employee")
+            Icon(Icons.Filled.Add, contentDescription = "Add Staff")
         }
     }
 
     if (showAddDialog) {
         EmployeeFormDialog(
-            title = "Add New Employee",
+            title = if (isManagerMode) "Add New Staff (Sync to Admin)" else "Add New Employee",
             initialEmployee = null,
+            isManagerMode = isManagerMode,
             isBusy = isBusy,
             onDismiss = { showAddDialog = false },
             onSave = { name, mobile, salary, joining ->
@@ -199,10 +331,11 @@ fun EmployeesScreen(
     }
 
     val toEdit = editingEmployee
-    if (toEdit != null) {
+    if (toEdit != null && !isManagerMode) {
         EmployeeFormDialog(
             title = "Edit ${toEdit.employeeCode}",
             initialEmployee = toEdit,
+            isManagerMode = false,
             isBusy = isBusy,
             onDismiss = { editingEmployee = null },
             onSave = { name, mobile, salary, joining ->
@@ -251,6 +384,7 @@ fun EmployeesScreen(
 @Composable
 private fun EmployeeCard(
     employee: Employee,
+    showSalaryAndAdminActions: Boolean,
     onEdit: () -> Unit,
     onToggleActive: () -> Unit
 ) {
@@ -302,12 +436,14 @@ private fun EmployeeCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Basic Salary: ${PayrollCalculator.formatPkr(employee.basicSalaryPkr)}",
-                        style = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    if (showSalaryAndAdminActions) {
+                        Text(
+                            text = "Basic Salary: ${PayrollCalculator.formatPkr(employee.basicSalaryPkr)}",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontFamily = MonoFontFamily),
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                     Text(
                         text = "Joined: ${employee.joiningDate}",
                         style = MaterialTheme.typography.bodySmall,
@@ -333,18 +469,20 @@ private fun EmployeeCard(
                     }
                 }
 
-                Row {
-                    IconButton(onClick = onEdit) {
-                        Icon(
-                            imageVector = Icons.Filled.Edit,
-                            contentDescription = "Edit ${employee.name}"
-                        )
-                    }
-                    IconButton(onClick = onToggleActive) {
-                        Icon(
-                            imageVector = if (employee.active) Icons.Filled.PersonOff else Icons.Filled.PersonOutline,
-                            contentDescription = if (employee.active) "Deactivate ${employee.name}" else "Reactivate ${employee.name}"
-                        )
+                if (showSalaryAndAdminActions) {
+                    Row {
+                        IconButton(onClick = onEdit) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = "Edit ${employee.name}"
+                            )
+                        }
+                        IconButton(onClick = onToggleActive) {
+                            Icon(
+                                imageVector = if (employee.active) Icons.Filled.PersonOff else Icons.Filled.PersonOutline,
+                                contentDescription = if (employee.active) "Deactivate ${employee.name}" else "Reactivate ${employee.name}"
+                            )
+                        }
                     }
                 }
             }
@@ -357,6 +495,7 @@ private fun EmployeeCard(
 private fun EmployeeFormDialog(
     title: String,
     initialEmployee: Employee?,
+    isManagerMode: Boolean,
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onSave: (name: String, mobile: String, salary: Double, joiningDate: String) -> Unit
@@ -387,7 +526,11 @@ private fun EmployeeFormDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (initialEmployee == null) {
                     Text(
-                        text = "Employee ID (e.g. MT-001) will be generated automatically.",
+                        text = if (isManagerMode) {
+                            "This staff member will be sent over the internet to Main Admin, where Employee ID (MT-00X) & salary are finalized."
+                        } else {
+                            "Employee ID (e.g. MT-001) will be generated automatically."
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -415,8 +558,13 @@ private fun EmployeeFormDialog(
                 OutlinedTextField(
                     value = salaryText,
                     onValueChange = { salaryText = it; validationError = null },
-                    label = { Text("Monthly Basic Salary (PKR) *") },
-                    placeholder = { Text("30000") },
+                    label = {
+                        Text(
+                            if (isManagerMode) "Proposed Salary PKR (optional)"
+                            else "Monthly Basic Salary (PKR) *"
+                        )
+                    },
+                    placeholder = { Text(if (isManagerMode) "0" else "30000") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     modifier = Modifier
@@ -452,18 +600,24 @@ private fun EmployeeFormDialog(
                 enabled = !isBusy,
                 onClick = {
                     val cleanName = name.trim()
-                    val parsedSalary = salaryText.trim().toDoubleOrNull()
+                    val parsedSalary = if (isManagerMode && salaryText.isBlank()) {
+                        0.0
+                    } else {
+                        salaryText.trim().toDoubleOrNull()
+                    }
                     val cleanJoining = joiningDate.trim()
                     when {
                         cleanName.isEmpty() -> validationError = "Please enter employee name."
-                        parsedSalary == null || parsedSalary <= 0.0 -> validationError = "Enter a valid PKR salary."
-                        !PayrollCalculator.isValidDisplayDate(cleanJoining) -> validationError = "Use DD-MM-YYYY format."
+                        parsedSalary == null || (if (isManagerMode) parsedSalary < 0.0 else parsedSalary <= 0.0) ->
+                            validationError = "Enter a valid PKR salary."
+                        !PayrollCalculator.isValidDisplayDate(cleanJoining) ->
+                            validationError = "Use DD-MM-YYYY format."
                         else -> onSave(cleanName, mobile.trim(), parsedSalary, cleanJoining)
                     }
                 },
                 modifier = Modifier.testTag("save_employee_button")
             ) {
-                Text(if (isBusy) "Saving..." else "Save")
+                Text(if (isBusy) "Saving..." else if (isManagerMode) "Save & Sync" else "Save")
             }
         },
         dismissButton = {

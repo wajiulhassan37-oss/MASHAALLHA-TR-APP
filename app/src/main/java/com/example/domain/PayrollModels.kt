@@ -270,3 +270,22 @@ data class AttendanceMarkInput(
     val status: AttendanceStatus,
     val note: String = ""
 )
+
+@Keep
+@IgnoreExtraProperties
+data class StaffSubmission(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val submittedByAuthUid: String = "",
+    val submittedByManagerId: String = "",
+    val submittedByName: String = "",
+    val name: String = "",
+    val mobile: String = "",
+    val proposedSalaryPkr: Double = 0.0,
+    val joiningDate: String = "",
+    val status: String = "PENDING",
+    val assignedEmployeeId: String = "",
+    val assignedEmployeeCode: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)

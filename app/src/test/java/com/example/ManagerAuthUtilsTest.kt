@@ -31,4 +31,13 @@ class ManagerAuthUtilsTest {
         assertNotEquals(t1, t3)
         assertTrue(t1.matches(Regex("^[a-f0-9]{64}$")))
     }
+
+    @Test
+    fun verifyAdminPassword_matchesExpectedPasscodeOnly() {
+        assertTrue(ManagerAuthUtils.verifyAdminPassword("waji1234"))
+        assertFalse(ManagerAuthUtils.verifyAdminPassword(""))
+        assertFalse(ManagerAuthUtils.verifyAdminPassword("waji123"))
+        assertFalse(ManagerAuthUtils.verifyAdminPassword("WAJI1234"))
+        assertFalse(ManagerAuthUtils.verifyAdminPassword("wrongpass"))
+    }
 }

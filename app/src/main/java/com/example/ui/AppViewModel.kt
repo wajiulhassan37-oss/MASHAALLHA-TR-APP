@@ -1,9 +1,11 @@
 package com.example.ui
 
+import android.content.Context
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.auth.AppSession
+import com.example.auth.SessionStore
 import com.example.auth.UserRole
 import com.example.data.AttendanceRepository
 import com.example.domain.AttendanceMarkInput
@@ -21,10 +23,15 @@ import com.example.domain.PaymentTransaction
 import com.example.domain.PaymentTransactionType
 import com.example.domain.PayrollCalculator
 import com.example.domain.PayrollEntry
+import com.example.domain.StaffSubmission
 import com.example.domain.TeamRosterDoc
+import com.example.sync.AutoSyncScheduler
+import com.example.sync.AutoSyncTimeFormatter
+import com.example.sync.NetworkConnectivityObserver
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,7 +45,9 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>
@@ -68,6 +77,7 @@ data class AppDataSnapshot(
     val companyName: String,
     val employees: List<Employee>,
     val managers: List<ManagerAccount>,
+    val staffSubmissions: List<StaffSubmission>,
     val selectedMonthKey: String,
     val selectedDateIso: String,
     val monthInfo: MonthCalendarInfo,
@@ -84,11 +94,16 @@ data class AppDataSnapshot(
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppViewModel(
     private val repository: AttendanceRepository,
-    private val session: AppSession
+    private val session: AppSession,
+    private val appContext: Context,
+    private val sessionStore: SessionStore
 ) : ViewModel() {
 
     private val adminUid: String = session.adminUid
     private val isAdmin: Boolean = session.role == UserRole.ADMIN
+    private val connectivityObserver = NetworkConnectivityObserver(appContext)
+    private val syncMutex = Mutex()
+    private var lastCompletedAutoSyncAtMs: Long = sessionStore.getLastSyncEpochMillis()
 
     private val _selectedDateIso = MutableStateFlow(PayrollCalculator.todayIso())
     val selectedDateIso: StateFlow<String> = _selectedDateIso.asStateFlow()
@@ -99,6 +114,17 @@ class AppViewModel(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
+    private val _isOnline = MutableStateFlow(connectivityObserver.isCurrentlyOnline())
+    val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+
+    private val _isSyncing = MutableStateFlow(false)
+    val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
+
+    private val _lastSyncText = MutableStateFlow(
+        sessionStore.getLastSyncStatus() ?: "Auto-sync active (Every 30m)"
+    )
+    val lastSyncText: StateFlow<String> = _lastSyncText.asStateFlow()
+
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
@@ -108,8 +134,11 @@ class AppViewModel(
     private val _managerMonthRecords = MutableStateFlow<List<AttendanceRecord>>(emptyList())
     private var lastSyncedRosterSignature: String? = null
     private val syncedDailyAttendanceKeys = mutableSetOf<String>()
+    private val attemptedSubmissionImportIds = mutableSetOf<String>()
 
     init {
+        AutoSyncScheduler.schedulePeriodicSync(appContext)
+
         if (isAdmin) {
             viewModelScope.launch {
                 repository.ensureDefaultSettings(adminUid)
@@ -118,6 +147,43 @@ class AppViewModel(
             viewModelScope.launch {
                 _selectedMonthKey.collect { mk ->
                     refreshManagerMonthAttendance(mk)
+                }
+            }
+        }
+
+        // Auto-sync immediately whenever mobile internet turns ON
+        viewModelScope.launch {
+            var wasOffline = !connectivityObserver.isCurrentlyOnline()
+            connectivityObserver.observeOnlineState().collect { online ->
+                _isOnline.value = online
+                if (!online) {
+                    wasOffline = true
+                    _lastSyncText.value = "Offline · Auto-sync when internet ON"
+                } else {
+                    val shouldAutoSyncNow = wasOffline ||
+                        (System.currentTimeMillis() - lastCompletedAutoSyncAtMs >= 2 * 60 * 1000L)
+                    wasOffline = false
+                    if (shouldAutoSyncNow) {
+                        delay(1500L)
+                        if (_isOnline.value) {
+                            performCloudSync(isAuto = true)
+                        }
+                    } else {
+                        val saved = sessionStore.getLastSyncStatus()
+                        if (!saved.isNullOrBlank()) {
+                            _lastSyncText.value = saved
+                        }
+                    }
+                }
+            }
+        }
+
+        // Foreground 30-minute auto-sync timer while app stays open
+        viewModelScope.launch {
+            while (isActive) {
+                delay(30 * 60 * 1000L)
+                if (_isOnline.value) {
+                    performCloudSync(isAuto = true)
                 }
             }
         }
@@ -172,6 +238,9 @@ class AppViewModel(
             .flatMapLatest { mk -> repository.observeTransactionsForMonth(adminUid, mk) }
             .unwrapFirestoreErrors("selectedMonthTx")
 
+        val staffSubmissionsFlow = repository.observeAdminStaffSubmissions(adminUid)
+            .unwrapFirestoreErrors("staffSubmissions")
+
         return combine(
             employeesFlow,
             settingsFlow,
@@ -184,6 +253,7 @@ class AppViewModel(
             selectedMonthEntriesFlow,
             selectedMonthTxFlow,
             managersFlow,
+            staffSubmissionsFlow,
             _selectedMonthKey,
             _selectedDateIso
         ) { values ->
@@ -198,12 +268,13 @@ class AppViewModel(
             val selEntriesRes = values[8] as Result<List<PayrollEntry>>
             val selTxRes = values[9] as Result<List<PaymentTransaction>>
             val managersRes = values[10] as Result<List<ManagerAccount>>
-            val monthKey = values[11] as String
-            val dateIso = values[12] as String
+            val submissionsRes = values[11] as Result<List<StaffSubmission>>
+            val monthKey = values[12] as String
+            val dateIso = values[13] as String
 
             val firstFailure = listOf(
                 empRes, setRes, metasRes, todayAttRes, curEntriesRes,
-                curTxRes, selAttRes, selMetaRes, selEntriesRes, selTxRes, managersRes
+                curTxRes, selAttRes, selMetaRes, selEntriesRes, selTxRes, managersRes, submissionsRes
             ).firstOrNull { it.isFailure }
 
             if (firstFailure != null) {
@@ -223,8 +294,10 @@ class AppViewModel(
             val selEntries = selEntriesRes.getOrThrow()
             val selTx = selTxRes.getOrThrow()
             val managers = managersRes.getOrThrow()
+            val staffSubmissions = submissionsRes.getOrThrow()
 
             scheduleAdminSharedSync(companyName, employees, todayMonthAtt + selAtt)
+            scheduleStaffSubmissionImport(staffSubmissions)
 
             val monthInfo = PayrollCalculator.getMonthCalendarInfo(monthKey)
             val selEntryMap = selEntries.associateBy { it.employeeId }
@@ -296,6 +369,7 @@ class AppViewModel(
                     companyName = companyName,
                     employees = employees,
                     managers = managers,
+                    staffSubmissions = staffSubmissions,
                     selectedMonthKey = monthKey,
                     selectedDateIso = dateIso,
                     monthInfo = monthInfo,
@@ -336,12 +410,15 @@ class AppViewModel(
         val selectedMonthMetaFlow = _selectedMonthKey
             .flatMapLatest { mk -> repository.observeMonthlyPayrollMeta(adminUid, mk, requireOwnerUid = false) }
             .unwrapFirestoreErrors("managerMonthMeta")
+        val managerSubmissionsFlow = repository.observeManagerStaffSubmissions(adminUid, session.authUid)
+            .unwrapFirestoreErrors("managerSubmissions")
 
         return combine(
             rosterFlow,
             todayDocFlow,
             selectedDateDocFlow,
             selectedMonthMetaFlow,
+            managerSubmissionsFlow,
             _managerMonthRecords,
             _selectedMonthKey,
             _selectedDateIso
@@ -350,11 +427,12 @@ class AppViewModel(
             val todayDocRes = values[1] as Result<DailyAttendanceDoc?>
             val selDocRes = values[2] as Result<DailyAttendanceDoc?>
             val selMetaRes = values[3] as Result<MonthlyPayrollMeta?>
-            val cachedMonthRecords = values[4] as List<AttendanceRecord>
-            val monthKey = values[5] as String
-            val dateIso = values[6] as String
+            val submissionsRes = values[4] as Result<List<StaffSubmission>>
+            val cachedMonthRecords = values[5] as List<AttendanceRecord>
+            val monthKey = values[6] as String
+            val dateIso = values[7] as String
 
-            val firstFailure = listOf(rosterRes, todayDocRes, selDocRes, selMetaRes)
+            val firstFailure = listOf(rosterRes, todayDocRes, selDocRes, selMetaRes, submissionsRes)
                 .firstOrNull { it.isFailure }
             if (firstFailure != null) {
                 val errMsg = firstFailure.exceptionOrNull()?.localizedMessage
@@ -363,6 +441,7 @@ class AppViewModel(
             }
 
             val roster = rosterRes.getOrNull()
+            val managerSubmissions = submissionsRes.getOrThrow()
             val companyName = roster?.companyName?.ifBlank { session.companyName } ?: session.companyName
             val employees = (roster?.staff ?: emptyList())
                 .map { it.toEmployee(adminUid) }
@@ -435,6 +514,7 @@ class AppViewModel(
                     companyName = companyName,
                     employees = employees,
                     managers = emptyList(),
+                    staffSubmissions = managerSubmissions,
                     selectedMonthKey = monthKey,
                     selectedDateIso = dateIso,
                     monthInfo = monthInfo,
@@ -498,6 +578,139 @@ class AppViewModel(
             }
             viewModelScope.launch {
                 repository.syncMissingDailyAttendanceDocs(adminUid, records)
+            }
+        }
+    }
+
+    private fun scheduleStaffSubmissionImport(submissions: List<StaffSubmission>) {
+        if (!isAdmin) return
+        val newPending = submissions.filter {
+            it.status == "PENDING" && it.id.isNotBlank() && !attemptedSubmissionImportIds.contains(it.id)
+        }
+        if (newPending.isEmpty()) return
+        newPending.forEach { attemptedSubmissionImportIds.add(it.id) }
+        viewModelScope.launch {
+            val res = repository.syncPendingStaffSubmissionsToAdmin(adminUid, forceServer = false)
+            res.onSuccess { count ->
+                if (count > 0) {
+                    _lastSyncText.value = "Synced +$count staff from Manager"
+                    _events.emit("Synced $count new staff from Manager!")
+                }
+            }.onFailure {
+                newPending.forEach { attemptedSubmissionImportIds.remove(it.id) }
+            }
+        }
+    }
+
+    fun syncWithCloud() {
+        viewModelScope.launch {
+            performCloudSync(isAuto = false)
+        }
+    }
+
+    private suspend fun performCloudSync(isAuto: Boolean) {
+        if (!connectivityObserver.isCurrentlyOnline()) {
+            _isOnline.value = false
+            _lastSyncText.value = "Offline · Auto-sync when internet ON"
+            if (!isAuto) {
+                _events.emit("No internet connection. App will auto-sync when internet turns ON.")
+            }
+            return
+        }
+        if (!syncMutex.tryLock()) return
+        try {
+            _isSyncing.value = true
+            val timeStr = AutoSyncTimeFormatter.formatClockTime()
+            if (isAdmin) {
+                val res = repository.syncAdminFromServer(adminUid, _selectedMonthKey.value)
+                res.onSuccess { summary ->
+                    val prefix = if (isAuto) "Auto-synced" else "Synced"
+                    val statusText = "$prefix $timeStr (${summary.totalEmployees} staff)"
+                    lastCompletedAutoSyncAtMs = System.currentTimeMillis()
+                    _lastSyncText.value = statusText
+                    sessionStore.saveLastSyncStatus(statusText, lastCompletedAutoSyncAtMs)
+
+                    if (!isAuto || summary.importedStaffCount > 0 || summary.reconciledAttendanceCount > 0) {
+                        val msg = buildString {
+                            append(if (isAuto) "Auto-sync: " else "Cloud sync complete: ")
+                            append("${summary.totalEmployees} staff")
+                            if (summary.importedStaffCount > 0) {
+                                append(", +${summary.importedStaffCount} new from Manager")
+                            }
+                            if (summary.reconciledAttendanceCount > 0) {
+                                append(", ${summary.reconciledAttendanceCount} attendance synced")
+                            }
+                        }
+                        _events.emit(msg)
+                    }
+                }.onFailure { err ->
+                    if (!isAuto) {
+                        _events.emit(err.localizedMessage ?: "Sync failed. Check internet connection.")
+                    } else {
+                        _lastSyncText.value = "Auto-sync waiting for stable internet"
+                    }
+                }
+            } else {
+                val res = repository.syncManagerFromServer(
+                    adminUid = adminUid,
+                    managerAuthUid = session.authUid,
+                    monthKey = _selectedMonthKey.value
+                )
+                res.onSuccess { summary ->
+                    _managerMonthRecords.value = summary.monthRecords
+                    val prefix = if (isAuto) "Auto-synced" else "Synced"
+                    val statusText = "$prefix $timeStr (${summary.totalStaffCount} staff)"
+                    lastCompletedAutoSyncAtMs = System.currentTimeMillis()
+                    _lastSyncText.value = statusText
+                    sessionStore.saveLastSyncStatus(statusText, lastCompletedAutoSyncAtMs)
+
+                    if (!isAuto) {
+                        val msg = if (summary.pendingSubmissionCount > 0) {
+                            "Uploaded to cloud! ${summary.pendingSubmissionCount} new staff waiting for Admin sync."
+                        } else {
+                            "Synced with Main Admin (${summary.totalStaffCount} staff)."
+                        }
+                        _events.emit(msg)
+                    }
+                }.onFailure { err ->
+                    if (!isAuto) {
+                        _events.emit(err.localizedMessage ?: "Sync failed. Check internet connection.")
+                    } else {
+                        _lastSyncText.value = "Auto-sync waiting for stable internet"
+                    }
+                }
+            }
+        } finally {
+            _isSyncing.value = false
+            syncMutex.unlock()
+        }
+    }
+
+    fun submitNewStaffAsManager(
+        name: String,
+        mobile: String,
+        proposedSalaryPkr: Double,
+        joiningDate: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (isAdmin) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.submitNewStaffAsManager(
+                adminUid = adminUid,
+                managerId = session.managerId,
+                managerName = session.managerName,
+                name = name,
+                mobile = mobile,
+                proposedSalaryPkr = proposedSalaryPkr,
+                joiningDate = joiningDate
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                _events.emit("Staff \"$name\" saved & queued to sync with Main Admin")
+                onSuccess()
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Failed to submit new staff")
             }
         }
     }

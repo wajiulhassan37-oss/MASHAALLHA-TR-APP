@@ -15,17 +15,21 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Business
 import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -61,6 +65,13 @@ fun SettingsScreen(
     summaries: List<EmployeeMonthlyPayrollSummary>,
     managersCount: Int,
     isBusy: Boolean,
+    isOnline: Boolean = true,
+    isSyncing: Boolean = false,
+    lastSyncText: String = "Auto-sync active (Every 30m)",
+    onSyncNow: () -> Unit = {},
+    isManagerMode: Boolean = false,
+    managerName: String = "",
+    managerMobile: String = "",
     onOpenManagers: () -> Unit,
     onUpdateCompanyName: (String) -> Unit,
     onRequestExportJson: ((String) -> Unit) -> Unit,
@@ -141,6 +152,77 @@ fun SettingsScreen(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
             ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isManagerMode) {
+                                Icons.Filled.ManageAccounts
+                            } else {
+                                Icons.Filled.AdminPanelSettings
+                            },
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary
+                        )
+                        Column {
+                            Text(
+                                text = if (isManagerMode) "Manager Account" else "Admin Account",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (isManagerMode) {
+                                    listOf(managerName, managerMobile).filter { it.isNotBlank() }.joinToString(" · ")
+                                        .ifBlank { "Authenticated Manager" }
+                                } else {
+                                    adminUser?.email ?: "Authenticated Admin"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = {
+                            signOutAdmin(
+                                credentialManager = credentialManager,
+                                scope = scope,
+                                onBeforeSignOut = onBeforeSignOut
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.error,
+                            contentColor = MaterialTheme.colorScheme.onError
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("sign_out_button"),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Logout,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text(
+                            text = if (isManagerMode) "Logout Manager" else "Logout Admin",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -153,12 +235,12 @@ fun SettingsScreen(
                         )
                         Column {
                             Text(
-                                text = "Cloud Sync & Admin Account",
+                                text = "Cloud Sync & Rules",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = adminUser?.email ?: "Authenticated Admin",
+                                text = companyName,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -166,168 +248,175 @@ fun SettingsScreen(
                     }
                     KeyValueRow("Database", "Firebase Firestore (Online Sync)")
                     KeyValueRow("Weekly Paid Holiday", "Friday (Auto-Excluded)")
-                    KeyValueRow("Currency", "Pakistani Rupees (PKR)")
+                    if (!isManagerMode) {
+                        KeyValueRow("Currency", "Pakistani Rupees (PKR)")
+                    }
                     KeyValueRow("Date Format", "DD-MM-YYYY")
+                    KeyValueRow("Connection", if (isOnline) "Online" else "Offline")
+                    KeyValueRow("Auto Sync", "On Internet ON & Every 30 Min")
+                    KeyValueRow("Sync Status", lastSyncText)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    OutlinedButton(
+                        enabled = !isSyncing,
+                        onClick = onSyncNow,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("settings_sync_button"),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        if (isSyncing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text("Syncing with Internet...")
+                        } else {
+                            Icon(Icons.Filled.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text("Sync Now (Internet)")
+                        }
+                    }
                 }
             }
         }
 
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Filled.ManageAccounts, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                        Column {
+        if (!isManagerMode) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Filled.ManageAccounts, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                            Column {
+                                Text(
+                                    text = "Manager Accounts ($managersCount)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Create separate Mobile + Password logins for Managers to mark attendance and view attendance reports.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = onOpenManagers,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_manage_managers_button"),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Filled.ManageAccounts, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text("Manage Managers")
+                        }
+                    }
+                }
+            }
+
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Filled.Business, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Text(
-                                text = "Manager Accounts ($managersCount)",
+                                text = "Business Profile",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
-                            Text(
-                                text = "Create separate Mobile + Password logins for Managers to mark attendance and view attendance reports.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
-                    }
-                    Button(
-                        onClick = onOpenManagers,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("settings_manage_managers_button"),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(Icons.Filled.ManageAccounts, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text("Manage Managers")
+                        OutlinedTextField(
+                            value = nameInput,
+                            onValueChange = { nameInput = it },
+                            label = { Text("Company Name") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Button(
+                            enabled = !isBusy && nameInput.isNotBlank(),
+                            onClick = { onUpdateCompanyName(nameInput.trim()) },
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Update Company Name")
+                        }
                     }
                 }
             }
-        }
 
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(Icons.Filled.Business, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text(
-                            text = "Business Profile",
+                            text = "Backup & Restore",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
-                    }
-                    OutlinedTextField(
-                        value = nameInput,
-                        onValueChange = { nameInput = it },
-                        label = { Text("Company Name") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Button(
-                        enabled = !isBusy && nameInput.isNotBlank(),
-                        onClick = { onUpdateCompanyName(nameInput.trim()) },
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("Update Company Name")
+                        Text(
+                            text = "Export your complete Firestore records as JSON or Excel-compatible CSV, or restore from a JSON backup.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Button(
+                            enabled = !isBusy,
+                            onClick = {
+                                onRequestExportJson { json ->
+                                    pendingJsonBackup = json
+                                    saveJsonLauncher.launch("MashaAllah_Traders_Backup_${PayrollCalculator.todayIso()}.json")
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Filled.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text("Export Full JSON Backup")
+                        }
+
+                        OutlinedButton(
+                            enabled = !isBusy,
+                            onClick = {
+                                pendingCsvBackup = ReportExporter.buildMonthlyPayrollCsv(companyName, monthInfo, summaries)
+                                saveCsvLauncher.launch("MashaAllah_Traders_Payroll_${monthInfo.monthKey}.csv")
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Filled.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text("Export Current Month Excel (CSV)")
+                        }
+
+                        OutlinedButton(
+                            enabled = !isBusy,
+                            onClick = {
+                                restoreOpenLauncher.launch(arrayOf("application/json", "*/*"))
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text("Restore from JSON Backup")
+                        }
                     }
                 }
-            }
-        }
-
-        item {
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-            ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Backup & Restore",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = "Export your complete Firestore records as JSON or Excel-compatible CSV, or restore from a JSON backup.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Button(
-                        enabled = !isBusy,
-                        onClick = {
-                            onRequestExportJson { json ->
-                                pendingJsonBackup = json
-                                saveJsonLauncher.launch("MashaAllah_Traders_Backup_${PayrollCalculator.todayIso()}.json")
-                            }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(Icons.Filled.Backup, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text("Export Full JSON Backup")
-                    }
-
-                    OutlinedButton(
-                        enabled = !isBusy,
-                        onClick = {
-                            pendingCsvBackup = ReportExporter.buildMonthlyPayrollCsv(companyName, monthInfo, summaries)
-                            saveCsvLauncher.launch("MashaAllah_Traders_Payroll_${monthInfo.monthKey}.csv")
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(Icons.Filled.TableChart, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text("Export Current Month Excel (CSV)")
-                    }
-
-                    OutlinedButton(
-                        enabled = !isBusy,
-                        onClick = {
-                            restoreOpenLauncher.launch(arrayOf("application/json", "*/*"))
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Icon(Icons.Filled.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text("Restore from JSON Backup")
-                    }
-                }
-            }
-        }
-
-        item {
-            OutlinedButton(
-                onClick = {
-                    signOutAdmin(
-                        credentialManager = credentialManager,
-                        scope = scope,
-                        onBeforeSignOut = onBeforeSignOut
-                    )
-                },
-                colors = ButtonDefaults.outlinedButtonColors(
-                    contentColor = MaterialTheme.colorScheme.error
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("sign_out_button"),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.size(8.dp))
-                Text("Sign Out")
             }
         }
     }

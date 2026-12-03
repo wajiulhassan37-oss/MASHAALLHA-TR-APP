@@ -211,6 +211,35 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
       },
       "required": ["userId", "companyName", "nextEmployeeSeq", "createdAt", "updatedAt"]
+    },
+    "StaffSubmission": {
+      "title": "StaffSubmission",
+      "description": "New staff record submitted by an authorized Manager for automatic sync into the Admin employees ledger.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Admin Firebase UID." },
+        "submittedByAuthUid": { "type": "string", "description": "Firebase Auth UID of the submitting Manager." },
+        "submittedByManagerId": { "type": "string", "description": "Manager account document ID." },
+        "submittedByName": { "type": "string", "description": "Manager display name." },
+        "name": { "type": "string", "description": "New staff full name." },
+        "mobile": { "type": "string", "description": "Optional mobile number." },
+        "proposedSalaryPkr": { "type": "number", "description": "Optional monthly basic salary in PKR (0 if left for Admin)." },
+        "joiningDate": { "type": "string", "description": "Joining date in DD-MM-YYYY format." },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "SYNCED"],
+          "description": "Sync status with Main Admin ledger."
+        },
+        "assignedEmployeeId": { "type": "string", "description": "Employee document ID assigned once synced by Admin." },
+        "assignedEmployeeCode": { "type": "string", "description": "Generated employee code such as MT-005 once synced by Admin." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "userId", "submittedByAuthUid", "submittedByManagerId", "submittedByName",
+        "name", "mobile", "proposedSalaryPkr", "joiningDate", "status",
+        "assignedEmployeeId", "assignedEmployeeCode", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -229,6 +258,10 @@
     "/users/{userId}/team_roster/{rosterId}": {
       "schema": { "$ref": "#/entities/TeamRoster" },
       "description": "Non-salary staff roster snapshot ('current') shared with active Managers."
+    },
+    "/users/{userId}/staff_submissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/StaffSubmission" },
+      "description": "New staff submissions sent by Managers over the internet to sync into Admin employees."
     },
     "/users/{userId}/daily_attendance/{dateIso}": {
       "schema": { "$ref": "#/entities/DailyAttendanceDoc" },
