@@ -34,6 +34,8 @@ import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Phone
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Visibility
@@ -219,6 +221,8 @@ fun AuthScreen(
                             title = "Real-Time Multi-Device Sync",
                             subtitle = "Automatic 30-min cloud sync across Admin & Manager phones"
                         )
+                        Spacer(modifier = Modifier.height(24.dp))
+                        CreatorContactFooter(darkBackground = true)
                     }
                 }
 
@@ -474,6 +478,11 @@ fun AuthScreen(
                     )
 
                     Spacer(modifier = Modifier.height(16.dp))
+                    CreatorContactFooter(
+                        darkBackground = false,
+                        modifier = Modifier.widthIn(max = 500.dp)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -492,6 +501,75 @@ fun AuthScreen(
                     }
                     Spacer(modifier = Modifier.height(12.dp))
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CreatorContactFooter(
+    darkBackground: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("login_creator_footer"),
+        shape = RoundedCornerShape(16.dp),
+        color = if (darkBackground) {
+            Color.White.copy(alpha = 0.14f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (darkBackground) {
+                Color.White.copy(alpha = 0.22f)
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Person,
+                    contentDescription = "Creator",
+                    tint = if (darkBackground) Color.White else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "Created by Waji Ul Hassan",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (darkBackground) Color.White else MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Phone,
+                    contentDescription = "Contact Number",
+                    tint = if (darkBackground) Color.White.copy(alpha = 0.9f) else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(15.dp)
+                )
+                Text(
+                    text = "Contact No: 0345-1111143",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (darkBackground) Color.White.copy(alpha = 0.92f) else MaterialTheme.colorScheme.primary
+                )
             }
         }
     }
