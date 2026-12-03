@@ -1,12 +1,22 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>MASHAALLHA TR APP</title>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>MASHAALLHA TR APP</title>
+<style>
+body{margin:0;font-family:sans-serif;background:#0f172a;color:white;text-align:center;padding:30px}
+.box{background:white;color:#0f172a;padding:25px;border-radius:20px;max-width:400px;margin:auto}
+h1{color:#16a34a}
+button{background:#16a34a;color:white;border:0;padding:12px 20px;border-radius:10px;font-size:16px}
+</style>
 </head>
 <body>
-  <div id="root"></div>
-  <script type="module" src="/src/main.js"></script>
+<div class="box">
+<h1>MASHAALLHA TR APP</h1>
+<p>App kamyabi se chal rahi hai ✅</p>
+<p id="msg">Neeche button dabao</p>
+<button onclick="document.getElementById('msg').innerText='Mubarak ho! App chal gayi 🎉'">Click Karo</button>
+</div>
 </body>
 </html>
