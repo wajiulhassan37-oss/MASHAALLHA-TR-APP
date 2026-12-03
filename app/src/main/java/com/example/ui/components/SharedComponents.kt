@@ -1,11 +1,14 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -31,13 +34,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.domain.AttendanceStatus
 import com.example.domain.MonthCalendarInfo
 import com.example.domain.PaymentStatus
+import com.example.ui.theme.BrandNavyDeep
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.StatusAbsentBg
 import com.example.ui.theme.StatusAbsentFg
@@ -50,6 +59,37 @@ import com.example.ui.theme.StatusPresentFg
 import com.example.ui.theme.StatusUnpaidLeaveBg
 import com.example.ui.theme.StatusUnpaidLeaveFg
 
+const val APP_OFFICIAL_TITLE = "STAFF ATTENDANCE & SALARY MANAGEMENT SYSTEM"
+
+@Composable
+fun CorporateBrandLogo(
+    size: Dp = 48.dp,
+    cornerRadius: Dp = 14.dp,
+    showLightBorder: Boolean = true,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier.size(size),
+        shape = RoundedCornerShape(cornerRadius),
+        color = BrandNavyDeep,
+        border = if (showLightBorder) {
+            BorderStroke(1.5.dp, Color.White.copy(alpha = 0.28f))
+        } else {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+        },
+        shadowElevation = 4.dp
+    ) {
+        Image(
+            painter = painterResource(id = R.drawable.img_corporate_logo_1796315999086),
+            contentDescription = "Staff Attendance & Salary Management System Logo",
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(cornerRadius)),
+            contentScale = ContentScale.Crop
+        )
+    }
+}
+
 @Composable
 fun MonthSelectorBar(
     monthInfo: MonthCalendarInfo,
@@ -60,9 +100,11 @@ fun MonthSelectorBar(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surface
         ),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
@@ -124,14 +166,22 @@ fun MonthSelectorBar(
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly
+            Spacer(modifier = Modifier.height(8.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                MiniCalendarStat("Calendar Days", "${monthInfo.totalCalendarDays}")
-                MiniCalendarStat("Fridays (Paid)", "${monthInfo.totalFridays}", highlight = true)
-                MiniCalendarStat("Working Days", "${monthInfo.totalWorkingDays}")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    MiniCalendarStat("Calendar Days", "${monthInfo.totalCalendarDays}")
+                    MiniCalendarStat("Fridays (Paid)", "${monthInfo.totalFridays}", highlight = true)
+                    MiniCalendarStat("Working Days", "${monthInfo.totalWorkingDays}")
+                }
             }
         }
     }
@@ -228,7 +278,9 @@ fun EmptyStateCard(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
     ) {
         Column(
             modifier = Modifier
@@ -238,7 +290,7 @@ fun EmptyStateCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(56.dp)
+                    .size(58.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
@@ -254,13 +306,15 @@ fun EmptyStateCard(
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
             if (action != null) {
                 Spacer(modifier = Modifier.height(16.dp))

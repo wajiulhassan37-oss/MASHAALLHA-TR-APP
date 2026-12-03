@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.EditCalendar
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
@@ -38,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.domain.AttendanceRecord
+import com.example.domain.DayCloseDoc
 import com.example.domain.Employee
 import com.example.domain.EmployeeMonthlyPayrollSummary
 import com.example.domain.MonthCalendarInfo
@@ -59,6 +61,8 @@ fun AttendanceHistoryScreen(
     employees: List<Employee>,
     monthAttendance: List<AttendanceRecord>,
     summaries: List<EmployeeMonthlyPayrollSummary>,
+    monthDayCloses: Map<String, DayCloseDoc> = emptyMap(),
+    isAdmin: Boolean = true,
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onSelectDateIso: (String) -> Unit,
@@ -149,6 +153,10 @@ fun AttendanceHistoryScreen(
             item {
                 val displayDate = PayrollCalculator.isoToDisplayDate(selectedDateIso)
                 val isFri = PayrollCalculator.isFriday(selectedDateIso)
+                val dayClose = monthDayCloses[selectedDateIso]
+                val isDayClosed = dayClose?.closed == true
+                val isPastDate = selectedDateIso < PayrollCalculator.todayIso()
+                val canEditSelectedDate = isAdmin || (!isDayClosed && !isPastDate && !isMonthLocked)
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
@@ -160,16 +168,26 @@ fun AttendanceHistoryScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = displayDate,
                                 style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFontFamily),
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = if (isFri) "Friday Paid Weekly Holiday" else "Working Day",
+                                text = when {
+                                    isDayClosed && !isAdmin -> "Day Closed · Admin Only"
+                                    isDayClosed -> "Day Closed (Admin Editable)"
+                                    isPastDate && !isAdmin -> "Past Day Locked · Admin Only"
+                                    isFri -> "Friday Paid Weekly Holiday"
+                                    else -> "Working Day"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (isDayClosed || (isPastDate && !isAdmin)) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -178,10 +196,21 @@ fun AttendanceHistoryScreen(
                                 Spacer(modifier = Modifier.size(4.dp))
                                 Text("Date")
                             }
-                            OutlinedButton(onClick = { onEditDateInDailyRegister(selectedDateIso) }) {
-                                Icon(Icons.Filled.EditCalendar, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.size(4.dp))
-                                Text("Edit")
+                            if (canEditSelectedDate) {
+                                OutlinedButton(onClick = { onEditDateInDailyRegister(selectedDateIso) }) {
+                                    Icon(Icons.Filled.EditCalendar, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.size(4.dp))
+                                    Text("Edit")
+                                }
+                            } else {
+                                OutlinedButton(
+                                    enabled = false,
+                                    onClick = {}
+                                ) {
+                                    Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.size(4.dp))
+                                    Text("Locked")
+                                }
                             }
                         }
                     }

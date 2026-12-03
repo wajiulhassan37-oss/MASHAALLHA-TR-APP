@@ -90,6 +90,7 @@ import com.example.auth.SessionStore
 import com.example.auth.UserRole
 import com.example.auth.signOutAdmin
 import com.example.data.AttendanceRepository
+import com.example.domain.PayrollCalculator
 import com.example.sync.AutoSyncScheduler
 import com.example.ui.AppDataSnapshot
 import com.example.ui.AppViewModel
@@ -103,7 +104,17 @@ import com.example.ui.screens.ManagersScreen
 import com.example.ui.screens.MonthlyReportsScreen
 import com.example.ui.screens.SalaryManagementScreen
 import com.example.ui.screens.SettingsScreen
-import com.example.ui.theme.MashaAllahTradersTheme
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.sp
+import com.example.ui.components.APP_OFFICIAL_TITLE
+import com.example.ui.components.CorporateBrandLogo
+import com.example.ui.theme.BrandDisplayFontFamily
+import com.example.ui.theme.BrandNavy
+import com.example.ui.theme.BrandNavyDeep
+import com.example.ui.theme.BrandRoyalBlue
+import com.example.ui.theme.StaffManagementTheme
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -154,7 +165,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            MashaAllahTradersTheme {
+            StaffManagementTheme {
                 AppRoot()
             }
         }
@@ -281,73 +292,86 @@ private fun AuthenticatedAppShell(
             Scaffold(
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 topBar = {
-                    TopAppBar(
-                        title = {
-                            Column {
-                                Text(
-                                    text = currentDest.title,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = if (isAdmin) {
-                                        "MashaAllah Traders · Admin"
-                                    } else {
-                                        "MashaAllah Traders · Manager (${session.managerName})"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        },
-                        navigationIcon = {
-                            if (!useRail) {
-                                IconButton(
-                                    onClick = { scope.launch { drawerState.open() } },
-                                    modifier = Modifier.testTag("open_menu_button")
+                    Column {
+                        TopAppBar(
+                            title = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
-                                    Icon(Icons.Filled.Menu, contentDescription = "Open main menu")
-                                }
-                            }
-                        },
-                        actions = {
-                            IconButton(
-                                onClick = { viewModel.syncWithCloud() },
-                                enabled = !isSyncing,
-                                modifier = Modifier.testTag("topbar_sync_button")
-                            ) {
-                                if (isSyncing) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        strokeWidth = 2.dp
+                                    CorporateBrandLogo(
+                                        size = 34.dp,
+                                        cornerRadius = 10.dp,
+                                        showLightBorder = false
                                     )
-                                } else {
-                                    Icon(Icons.Filled.Sync, contentDescription = "Sync with Cloud")
+                                    Column {
+                                        Text(
+                                            text = currentDest.title,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = if (isAdmin) {
+                                                "Staff Attendance & Salary · Admin"
+                                            } else {
+                                                "Staff Attendance & Salary · Manager (${session.managerName})"
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
-                            }
-                            if (!useRail && currentRoute != AppRoutes.ROUTE_SETTINGS) {
+                            },
+                            navigationIcon = {
+                                if (!useRail) {
+                                    IconButton(
+                                        onClick = { scope.launch { drawerState.open() } },
+                                        modifier = Modifier.testTag("open_menu_button")
+                                    ) {
+                                        Icon(Icons.Filled.Menu, contentDescription = "Open main menu")
+                                    }
+                                }
+                            },
+                            actions = {
                                 IconButton(
-                                    onClick = { navigateTo(AppRoutes.ROUTE_SETTINGS) },
-                                    modifier = Modifier.testTag("topbar_settings_button")
+                                    onClick = { viewModel.syncWithCloud() },
+                                    enabled = !isSyncing,
+                                    modifier = Modifier.testTag("topbar_sync_button")
                                 ) {
-                                    Icon(Icons.Filled.Settings, contentDescription = "Settings")
+                                    if (isSyncing) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Icon(Icons.Filled.Sync, contentDescription = "Sync with Cloud")
+                                    }
                                 }
-                            }
-                            if (!isAdmin) {
-                                IconButton(
-                                    onClick = { performSignOut() },
-                                    modifier = Modifier.testTag("topbar_manager_logout_button")
-                                ) {
-                                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Logout")
+                                if (!useRail && currentRoute != AppRoutes.ROUTE_SETTINGS) {
+                                    IconButton(
+                                        onClick = { navigateTo(AppRoutes.ROUTE_SETTINGS) },
+                                        modifier = Modifier.testTag("topbar_settings_button")
+                                    ) {
+                                        Icon(Icons.Filled.Settings, contentDescription = "Settings")
+                                    }
                                 }
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.surface
+                                if (!isAdmin) {
+                                    IconButton(
+                                        onClick = { performSignOut() },
+                                        modifier = Modifier.testTag("topbar_manager_logout_button")
+                                    ) {
+                                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Logout")
+                                    }
+                                }
+                            },
+                            colors = TopAppBarDefaults.topAppBarColors(
+                                containerColor = MaterialTheme.colorScheme.surface
+                            )
                         )
-                    )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    }
                 },
                 bottomBar = {
                     if (!useRail) {
@@ -378,7 +402,16 @@ private fun AuthenticatedAppShell(
                 ) {
                     if (useRail) {
                         NavigationRail(
-                            modifier = Modifier.fillMaxHeight()
+                            modifier = Modifier.fillMaxHeight(),
+                            header = {
+                                Box(modifier = Modifier.padding(vertical = 10.dp)) {
+                                    CorporateBrandLogo(
+                                        size = 40.dp,
+                                        cornerRadius = 11.dp,
+                                        showLightBorder = false
+                                    )
+                                }
+                            }
                         ) {
                             destinations.forEach { dest ->
                                 NavigationRailItem(
@@ -416,9 +449,19 @@ private fun AuthenticatedAppShell(
                                         verticalArrangement = Arrangement.Center,
                                         horizontalAlignment = Alignment.CenterHorizontally
                                     ) {
+                                        CorporateBrandLogo(
+                                            size = 64.dp,
+                                            cornerRadius = 16.dp,
+                                            showLightBorder = false
+                                        )
+                                        Spacer(modifier = Modifier.height(16.dp))
                                         CircularProgressIndicator()
                                         Spacer(modifier = Modifier.height(12.dp))
-                                        Text("Syncing MashaAllah Traders ledger...")
+                                        Text(
+                                            text = "Syncing Staff Attendance & Salary ledger...",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
                                     }
                                 }
 
@@ -503,10 +546,17 @@ private fun AuthenticatedAppShell(
                                                 isMonthLocked = snapshot.monthLocked,
                                                 isBusy = isBusy,
                                                 showSalaryDetails = isAdmin,
+                                                dayClose = snapshot.monthDayCloses[snapshot.selectedDateIso]
+                                                    ?: if (snapshot.selectedDateIso == PayrollCalculator.todayIso()) snapshot.todayDayClose else null,
+                                                isAdmin = isAdmin,
                                                 onSelectDateIso = viewModel::selectDateIso,
                                                 onSaveAttendance = { dateIso, marks ->
                                                     viewModel.saveDailyAttendance(dateIso, marks, snapshot.monthAttendance)
                                                 },
+                                                onCloseDay = { dateIso, marks ->
+                                                    viewModel.closeDay(dateIso, marks, snapshot.monthAttendance)
+                                                },
+                                                onReopenDay = viewModel::reopenDay,
                                                 onNavigateEmployees = {
                                                     navigateTo(AppRoutes.ROUTE_EMPLOYEES)
                                                 }
@@ -521,6 +571,8 @@ private fun AuthenticatedAppShell(
                                                 employees = snapshot.employees,
                                                 monthAttendance = snapshot.monthAttendance,
                                                 summaries = snapshot.payrollSummaries,
+                                                monthDayCloses = snapshot.monthDayCloses,
+                                                isAdmin = isAdmin,
                                                 onPreviousMonth = { viewModel.shiftMonth(-1) },
                                                 onNextMonth = { viewModel.shiftMonth(1) },
                                                 onSelectDateIso = viewModel::selectDateIso,
@@ -653,18 +705,33 @@ private fun AuthenticatedAppShell(
             ModalNavigationDrawer(
                 drawerState = drawerState,
                 drawerContent = {
-                    ModalDrawerSheet(modifier = Modifier.width(290.dp)) {
+                    ModalDrawerSheet(modifier = Modifier.width(300.dp)) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .background(
+                                    Brush.linearGradient(
+                                        colors = listOf(BrandNavyDeep, BrandNavy, BrandRoyalBlue)
+                                    )
+                                )
                                 .statusBarsPadding()
-                                .padding(horizontal = 20.dp, vertical = 16.dp)
+                                .padding(horizontal = 20.dp, vertical = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            CorporateBrandLogo(
+                                size = 48.dp,
+                                cornerRadius = 13.dp,
+                                showLightBorder = true
+                            )
                             Text(
-                                text = "MashaAllah Traders",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
+                                text = APP_OFFICIAL_TITLE,
+                                style = MaterialTheme.typography.titleSmall.copy(
+                                    fontFamily = BrandDisplayFontFamily,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.4.sp,
+                                    lineHeight = 18.sp
+                                ),
+                                color = Color.White
                             )
                             Text(
                                 text = if (isAdmin) {
@@ -673,10 +740,10 @@ private fun AuthenticatedAppShell(
                                     "Manager: ${session.managerName} (${session.managerMobile})"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = Color.White.copy(alpha = 0.85f)
                             )
                         }
-                        HorizontalDivider(modifier = Modifier.padding(bottom = 8.dp))
+                        Spacer(modifier = Modifier.height(8.dp))
                         destinations.forEach { dest ->
                             NavigationDrawerItem(
                                 label = { Text(dest.title) },

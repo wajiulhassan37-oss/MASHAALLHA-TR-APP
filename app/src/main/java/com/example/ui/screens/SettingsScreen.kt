@@ -378,7 +378,7 @@ fun SettingsScreen(
                             onClick = {
                                 onRequestExportJson { json ->
                                     pendingJsonBackup = json
-                                    saveJsonLauncher.launch("MashaAllah_Traders_Backup_${PayrollCalculator.todayIso()}.json")
+                                    saveJsonLauncher.launch("Staff_Attendance_Backup_${PayrollCalculator.todayIso()}.json")
                                 }
                             },
                             modifier = Modifier.fillMaxWidth(),
@@ -393,7 +393,7 @@ fun SettingsScreen(
                             enabled = !isBusy,
                             onClick = {
                                 pendingCsvBackup = ReportExporter.buildMonthlyPayrollCsv(companyName, monthInfo, summaries)
-                                saveCsvLauncher.launch("MashaAllah_Traders_Payroll_${monthInfo.monthKey}.csv")
+                                saveCsvLauncher.launch("Staff_Salary_Payroll_${monthInfo.monthKey}.csv")
                             },
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(10.dp)

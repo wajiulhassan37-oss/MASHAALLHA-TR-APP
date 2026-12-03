@@ -184,8 +184,22 @@ service cloud.firestore {
              data.proposedSalaryPkr is number && data.proposedSalaryPkr >= 0 && data.proposedSalaryPkr <= 10000000 &&
              data.joiningDate is string && data.joiningDate.size() == 10 &&
              data.status in ['PENDING', 'SYNCED'] &&
-             data.assignedEmployeeId is string && data.assignedEmployeeId.size() <= 128 &&
-             data.assignedEmployeeCode is string && data.assignedEmployeeCode.size() <= 20;
+      data.assignedEmployeeId is string && data.assignedEmployeeId.size() <= 128 &&
+      data.assignedEmployeeCode is string && data.assignedEmployeeCode.size() <= 20;
+    }
+
+    function isValidDayCloseDoc(data, userId, dateIso) {
+      return data.userId is string && data.userId == userId &&
+             data.dateIso is string && data.dateIso == dateIso && data.dateIso.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+             data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^\\d{4}-\\d{2}$') &&
+             data.closed is bool &&
+             data.closedByRole in ['ADMIN', 'MANAGER'] &&
+             data.closedByName is string && data.closedByName.size() >= 1 && data.closedByName.size() <= 80;
+    }
+
+    function isDayClosed(userId, dateIso) {
+      return exists(/databases/$(database)/documents/users/$(userId)/day_closes/$(dateIso)) &&
+             get(/databases/$(database)/documents/users/$(userId)/day_closes/$(dateIso)).data.closed == true;
     }
 
     // Hashed Manager Login lookup (docId = SHA-256 of normalized mobile + password)
@@ -297,15 +311,35 @@ service cloud.firestore {
         allow delete: if isOwner(userId) && isValidId(submissionId);
       }
 
+      match /day_closes/{dateIso} {
+        allow get: if isValidId(dateIso) && (isOwner(userId) || isActiveManager(userId));
+        allow list: if isOwner(userId);
+        allow create: if isValidId(dateIso) &&
+                         (isOwner(userId) || (isActiveManager(userId) && incoming().closed == true && incoming().closedByRole == 'MANAGER')) &&
+                         incoming().keys().hasAll(['userId', 'dateIso', 'monthKey', 'closed', 'closedByRole', 'closedByName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'dateIso', 'monthKey', 'closed', 'closedByRole', 'closedByName', 'createdAt', 'updatedAt']) &&
+                         isValidDayCloseDoc(incoming(), userId, dateIso) &&
+                         isValidServerTimestamps(incoming(), true);
+        allow update: if isValidId(dateIso) &&
+                         (isOwner(userId) || (isActiveManager(userId) && existing().closed == false && incoming().closed == true && incoming().closedByRole == 'MANAGER')) &&
+                         isValidDayCloseDoc(incoming(), userId, dateIso) &&
+                         isValidServerTimestamps(incoming(), false) &&
+                         incoming().userId == existing().userId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['closed', 'closedByRole', 'closedByName', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(dateIso);
+      }
+
       match /daily_attendance/{dateIso} {
         allow get: if isValidId(dateIso) && (isOwner(userId) || isActiveManager(userId));
         allow list: if isOwner(userId);
-        allow create: if isValidId(dateIso) && (isOwner(userId) || isActiveManager(userId)) &&
+        allow create: if isValidId(dateIso) &&
+                         (isOwner(userId) || (isActiveManager(userId) && !isDayClosed(userId, dateIso))) &&
                          incoming().keys().hasAll(['userId', 'dateIso', 'monthKey', 'marks', 'markedByRole', 'markedByName', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['userId', 'dateIso', 'monthKey', 'marks', 'markedByRole', 'markedByName', 'createdAt', 'updatedAt']) &&
                          isValidDailyAttendanceDoc(incoming(), userId, dateIso) &&
                          isValidServerTimestamps(incoming(), true);
-        allow update: if isValidId(dateIso) && (isOwner(userId) || isActiveManager(userId)) &&
+        allow update: if isValidId(dateIso) &&
+                         (isOwner(userId) || (isActiveManager(userId) && !isDayClosed(userId, dateIso))) &&
                          isValidDailyAttendanceDoc(incoming(), userId, dateIso) &&
                          isValidServerTimestamps(incoming(), false) &&
                          incoming().userId == existing().userId &&
@@ -332,12 +366,14 @@ service cloud.firestore {
       match /attendance/{recordId} {
         allow get: if isValidId(recordId) && (isOwner(userId) || isActiveManager(userId));
         allow list: if isOwner(userId);
-        allow create: if isValidId(recordId) && (isOwner(userId) || isActiveManager(userId)) &&
+        allow create: if isValidId(recordId) &&
+                         (isOwner(userId) || (isActiveManager(userId) && !isDayClosed(userId, incoming().dateIso))) &&
                          incoming().keys().hasAll(['userId', 'employeeId', 'employeeCode', 'employeeName', 'dateIso', 'monthKey', 'status', 'note', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['userId', 'employeeId', 'employeeCode', 'employeeName', 'dateIso', 'monthKey', 'status', 'note', 'createdAt', 'updatedAt']) &&
                          isValidAttendanceRecord(incoming(), userId) &&
                          isValidServerTimestamps(incoming(), true);
-        allow update: if isValidId(recordId) && (isOwner(userId) || isActiveManager(userId)) &&
+        allow update: if isValidId(recordId) &&
+                         (isOwner(userId) || (isActiveManager(userId) && !isDayClosed(userId, existing().dateIso) && !isDayClosed(userId, incoming().dateIso))) &&
                          isValidAttendanceRecord(incoming(), userId) &&
                          isValidServerTimestamps(incoming(), false) &&
                          incoming().userId == existing().userId &&

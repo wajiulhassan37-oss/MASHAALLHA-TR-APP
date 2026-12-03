@@ -23,9 +23,12 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Weekend
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DatePicker
@@ -56,6 +59,7 @@ import androidx.compose.ui.unit.dp
 import com.example.domain.AttendanceMarkInput
 import com.example.domain.AttendanceRecord
 import com.example.domain.AttendanceStatus
+import com.example.domain.DayCloseDoc
 import com.example.domain.Employee
 import com.example.domain.PayrollCalculator
 import com.example.ui.components.EmptyStateCard
@@ -85,8 +89,12 @@ fun DailyAttendanceScreen(
     isMonthLocked: Boolean,
     isBusy: Boolean,
     showSalaryDetails: Boolean = true,
+    dayClose: DayCloseDoc? = null,
+    isAdmin: Boolean = true,
     onSelectDateIso: (String) -> Unit,
     onSaveAttendance: (dateIso: String, marks: List<AttendanceMarkInput>) -> Unit,
+    onCloseDay: (dateIso: String, marks: List<AttendanceMarkInput>?) -> Unit = { _, _ -> },
+    onReopenDay: (dateIso: String) -> Unit = {},
     onNavigateEmployees: () -> Unit
 ) {
     val activeEmployees = remember(employees) { employees.filter { it.active } }
@@ -96,8 +104,17 @@ fun DailyAttendanceScreen(
         monthAttendance.filter { it.dateIso == selectedDateIso }.associateBy { it.employeeId }
     }
 
+    val todayIso = PayrollCalculator.todayIso()
+    val isDayClosed = dayClose?.closed == true
+    val isPastDate = selectedDateIso < todayIso
+    val isFutureDate = selectedDateIso > todayIso
+    val isBlockedForManager = !isAdmin && (isDayClosed || isPastDate)
+    val canEditAttendance = !isMonthLocked && !isBlockedForManager
+    val canCloseThisDay = !isMonthLocked && !isDayClosed && !isFutureDate && (isAdmin || selectedDateIso == todayIso)
+
     val draftStatuses = remember { mutableStateMapOf<String, AttendanceStatus>() }
     var showDatePicker by remember { mutableStateOf(false) }
+    var showCloseDayDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(selectedDateIso, activeEmployees, savedForDate) {
         draftStatuses.clear()
@@ -176,7 +193,21 @@ fun DailyAttendanceScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (savedForDate.isNotEmpty() && !isFriday) {
+                    if (isDayClosed) {
+                        StatusChip(
+                            text = if (isAdmin) "Day Closed · Admin Editable" else "Day Closed · Locked",
+                            bg = StatusAbsentBg,
+                            fg = StatusAbsentFg,
+                            icon = Icons.Filled.Lock
+                        )
+                    } else if (isBlockedForManager) {
+                        StatusChip(
+                            text = "Past Day Locked · Admin Only",
+                            bg = StatusAbsentBg,
+                            fg = StatusAbsentFg,
+                            icon = Icons.Filled.Lock
+                        )
+                    } else if (savedForDate.isNotEmpty() && !isFriday) {
                         StatusChip(
                             text = "Saved (${savedForDate.size} marked) · Editable",
                             bg = StatusPresentBg,
@@ -196,6 +227,74 @@ fun DailyAttendanceScreen(
                     TextButton(onClick = { onSelectDateIso(PayrollCalculator.todayIso()) }) {
                         Text("Today")
                     }
+                }
+            }
+        }
+
+        if (isDayClosed) {
+            Surface(
+                color = MaterialTheme.colorScheme.errorContainer,
+                contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                        val closedBy = dayClose?.closedByName?.ifBlank { dayClose.closedByRole } ?: "Closed"
+                        Text(
+                            text = if (isAdmin) {
+                                "Day Closed ($closedBy). Manager cannot edit — only Admin can edit or reopen."
+                            } else {
+                                "Day Closed ($closedBy). Manager cannot edit closed days. Only Admin can edit."
+                            },
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    if (isAdmin && !isMonthLocked) {
+                        TextButton(
+                            enabled = !isBusy,
+                            onClick = { onReopenDay(selectedDateIso) },
+                            modifier = Modifier.testTag("reopen_day_button")
+                        ) {
+                            Icon(Icons.Filled.LockOpen, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.size(4.dp))
+                            Text("Reopen")
+                        }
+                    }
+                }
+            }
+        } else if (isBlockedForManager) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = "Previous Day Locked · Next day's date has started. Only Admin can edit past days.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
             }
         }
@@ -253,7 +352,7 @@ fun DailyAttendanceScreen(
                             color = StatusFridayFg
                         )
                         Text(
-                            text = "Every Friday is automatically treated as a paid weekly holiday for MashaAllah Traders. Staff cannot be marked absent or unpaid leave on Fridays.",
+                            text = "Every Friday is automatically treated as a paid weekly holiday. Staff cannot be marked absent or unpaid leave on Fridays.",
                             style = MaterialTheme.typography.bodySmall,
                             color = StatusFridayFg
                         )
@@ -273,7 +372,7 @@ fun DailyAttendanceScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (!isFriday && !isMonthLocked) {
+                if (!isFriday && canEditAttendance) {
                     item {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -346,7 +445,7 @@ fun DailyAttendanceScreen(
                                         }
                                         FilterChip(
                                             selected = selected,
-                                            enabled = !isMonthLocked && !isBusy,
+                                            enabled = canEditAttendance && !isBusy,
                                             onClick = { draftStatuses[emp.id] = statusOption },
                                             label = { Text(statusOption.label) },
                                             colors = FilterChipDefaults.filterChipColors(
@@ -362,16 +461,94 @@ fun DailyAttendanceScreen(
                 }
             }
 
-            if (!isFriday && !isMonthLocked) {
+            if ((!isFriday && canEditAttendance) || canCloseThisDay) {
                 Surface(
                     shadowElevation = 6.dp,
                     color = MaterialTheme.colorScheme.surface,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Button(
-                        enabled = !isBusy,
-                        onClick = {
-                            val marks = activeEmployees.map { emp ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (!isFriday && canEditAttendance) {
+                            Button(
+                                enabled = !isBusy,
+                                onClick = {
+                                    val marks = activeEmployees.map { emp ->
+                                        AttendanceMarkInput(
+                                            employeeId = emp.id,
+                                            employeeCode = emp.employeeCode,
+                                            employeeName = emp.name,
+                                            status = draftStatuses[emp.id] ?: AttendanceStatus.PRESENT
+                                        )
+                                    }
+                                    onSaveAttendance(selectedDateIso, marks)
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("save_attendance_button")
+                            ) {
+                                Icon(Icons.Filled.Save, contentDescription = null)
+                                Spacer(modifier = Modifier.size(8.dp))
+                                Text(
+                                    text = if (isBusy) "Saving Attendance..." else "Save Attendance ($displayDate)",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+
+                        if (canCloseThisDay) {
+                            OutlinedButton(
+                                enabled = !isBusy,
+                                onClick = { showCloseDayDialog = true },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("close_day_button")
+                            ) {
+                                Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.size(8.dp))
+                                Text(
+                                    text = "Close Day ($displayDate)",
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCloseDayDialog) {
+        AlertDialog(
+            onDismissRequest = { showCloseDayDialog = false },
+            title = { Text("Close Day ($displayDate)?") },
+            text = {
+                Text(
+                    if (isFriday || activeEmployees.isEmpty()) {
+                        "Once $displayDate is closed, Manager will NOT be able to edit records for this day. Only Admin can edit or reopen closed days."
+                    } else {
+                        "Current attendance will be saved and $displayDate will be closed. Once closed, Manager cannot edit this day — only Admin can edit or reopen it."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    onClick = {
+                        val marksToSave = if (!isFriday && activeEmployees.isNotEmpty() && canEditAttendance) {
+                            activeEmployees.map { emp ->
                                 AttendanceMarkInput(
                                     employeeId = emp.id,
                                     employeeCode = emp.employeeCode,
@@ -379,25 +556,21 @@ fun DailyAttendanceScreen(
                                     status = draftStatuses[emp.id] ?: AttendanceStatus.PRESENT
                                 )
                             }
-                            onSaveAttendance(selectedDateIso, marks)
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                            .height(50.dp)
-                            .testTag("save_attendance_button")
-                    ) {
-                        Icon(Icons.Filled.Save, contentDescription = null)
-                        Spacer(modifier = Modifier.size(8.dp))
-                        Text(
-                            text = if (isBusy) "Saving Attendance..." else "Save Attendance ($displayDate)",
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
+                        } else null
+                        showCloseDayDialog = false
+                        onCloseDay(selectedDateIso, marksToSave)
+                    },
+                    modifier = Modifier.testTag("confirm_close_day_button")
+                ) {
+                    Text("Close Day")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCloseDayDialog = false }) {
+                    Text("Cancel")
                 }
             }
-        }
+        )
     }
 
     if (showDatePicker) {

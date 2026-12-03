@@ -9,6 +9,7 @@ import com.example.domain.AttendanceMarkInput
 import com.example.domain.AttendanceRecord
 import com.example.domain.CompanySettings
 import com.example.domain.DailyAttendanceDoc
+import com.example.domain.DayCloseDoc
 import com.example.domain.Employee
 import com.example.domain.EmployeeMonthlyPayrollSummary
 import com.example.domain.ManagerAccount
@@ -55,7 +56,8 @@ data class AdminSyncSummary(
 data class ManagerSyncSummary(
     val totalStaffCount: Int,
     val pendingSubmissionCount: Int,
-    val monthRecords: List<AttendanceRecord>
+    val monthRecords: List<AttendanceRecord>,
+    val monthDayCloses: List<DayCloseDoc> = emptyList()
 )
 
 class AttendanceRepository(
@@ -463,6 +465,19 @@ class AttendanceRepository(
             val monthKey = dateIso.substring(0, 7)
 
             val userDoc = db.collection("users").document(ownerAdminUid)
+            val dayCloseRef = userDoc.collection("day_closes").document(dateIso)
+            if (markedByRole == "MANAGER") {
+                require(dateIso >= PayrollCalculator.todayIso()) {
+                    "Previous day is locked. Only Admin can edit past days."
+                }
+                val closeSnap = dayCloseRef.get().await()
+                if (closeSnap.exists() && closeSnap.getBoolean("closed") == true) {
+                    throw IllegalStateException(
+                        "This day is closed. Only Admin can edit closed day records."
+                    )
+                }
+            }
+
             val attendanceCol = userDoc.collection("attendance")
             val existingIds = existingMonthRecords
                 .filter { it.dateIso == dateIso }
@@ -1916,17 +1931,159 @@ class AttendanceRepository(
                 source = Source.SERVER
             ).getOrThrow()
 
+            val monthDayCloses = fetchMonthDayCloses(
+                adminUid = adminUid,
+                monthKey = monthKey,
+                source = Source.SERVER
+            ).getOrDefault(emptyList())
+
             Result.success(
                 ManagerSyncSummary(
                     totalStaffCount = roster?.staff?.size ?: 0,
                     pendingSubmissionCount = pendingCount,
-                    monthRecords = monthRecords
+                    monthRecords = monthRecords,
+                    monthDayCloses = monthDayCloses
                 )
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeDayClosesForMonth(adminUid: String, monthKey: String): Flow<List<DayCloseDoc>> {
+        val path = "users/$adminUid/day_closes"
+        return safeSnapshotFlow(
+            userId = adminUid,
+            path = path,
+            requireOwnerUid = true,
+            upstream = db.collection("users").document(adminUid)
+                .collection("day_closes")
+                .whereEqualTo("monthKey", monthKey)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(
+                        DayCloseDoc::class.java,
+                        DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                    )
+                }
+        )
+    }
+
+    fun observeDayCloseDoc(adminUid: String, dateIso: String): Flow<DayCloseDoc?> {
+        val path = "users/$adminUid/day_closes/$dateIso"
+        return safeSnapshotFlow(
+            userId = adminUid,
+            path = path,
+            requireOwnerUid = false,
+            upstream = db.collection("users").document(adminUid)
+                .collection("day_closes").document(dateIso)
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(
+                            DayCloseDoc::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    } else null
+                }
+        )
+    }
+
+    suspend fun fetchMonthDayCloses(
+        adminUid: String,
+        monthKey: String,
+        source: Source = Source.DEFAULT
+    ): Result<List<DayCloseDoc>> {
+        val path = "users/$adminUid/day_closes"
+        return try {
+            requireSignedInUid()
+            val dates = PayrollCalculator.listDatesInMonth(monthKey)
+            val col = db.collection("users").document(adminUid).collection("day_closes")
+            val docs = coroutineScope {
+                dates.map { dateIso ->
+                    async {
+                        val snap = col.document(dateIso).get(source).await()
+                        if (snap.exists()) {
+                            snap.toObject(
+                                DayCloseDoc::class.java,
+                                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                            )
+                        } else null
+                    }
+                }.awaitAll()
+            }
+            Result.success(docs.filterNotNull())
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.GET, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setDayCloseStatus(
+        ownerAdminUid: String,
+        dateIso: String,
+        closed: Boolean,
+        actorRole: String,
+        actorName: String
+    ): Result<Unit> {
+        val path = "users/$ownerAdminUid/day_closes/$dateIso"
+        return try {
+            requireSignedInUid()
+            require(dateIso.matches(Regex("^\\d{4}-\\d{2}-\\d{2}$"))) {
+                "Invalid date format."
+            }
+            val cleanRole = if (actorRole == "MANAGER") "MANAGER" else "ADMIN"
+            val cleanName = actorName.trim().ifBlank { cleanRole }.take(80)
+            val monthKey = dateIso.substring(0, 7)
+
+            if (cleanRole == "MANAGER") {
+                require(closed) {
+                    "Only Admin can reopen a closed day."
+                }
+                require(dateIso == PayrollCalculator.todayIso()) {
+                    "Manager can only close today's day before the next day starts."
+                }
+            }
+
+            val ref = db.collection("users").document(ownerAdminUid)
+                .collection("day_closes").document(dateIso)
+            val existing = ref.get().await()
+            if (existing.exists()) {
+                if (cleanRole == "MANAGER" && existing.getBoolean("closed") == true) {
+                    throw IllegalStateException("This day is already closed. Only Admin can reopen or edit it.")
+                }
+                ref.update(
+                    mapOf(
+                        "closed" to closed,
+                        "closedByRole" to cleanRole,
+                        "closedByName" to cleanName,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                ref.set(
+                    mapOf(
+                        "userId" to ownerAdminUid,
+                        "dateIso" to dateIso,
+                        "monthKey" to monthKey,
+                        "closed" to closed,
+                        "closedByRole" to cleanRole,
+                        "closedByName" to cleanName,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
     }

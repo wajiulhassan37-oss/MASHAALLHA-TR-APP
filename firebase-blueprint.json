@@ -240,6 +240,22 @@
         "name", "mobile", "proposedSalaryPkr", "joiningDate", "status",
         "assignedEmployeeId", "assignedEmployeeCode", "createdAt", "updatedAt"
       ]
+    },
+    "DayCloseDoc": {
+      "title": "DayCloseDoc",
+      "description": "Same-day close lock per date (YYYY-MM-DD). Once closed or past date, only Admin can edit attendance.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Admin Firebase UID." },
+        "dateIso": { "type": "string", "description": "Date in YYYY-MM-DD format." },
+        "monthKey": { "type": "string", "description": "Month key in YYYY-MM format." },
+        "closed": { "type": "boolean", "description": "True when the day is closed." },
+        "closedByRole": { "type": "string", "enum": ["ADMIN", "MANAGER"], "description": "Role that closed or reopened the day." },
+        "closedByName": { "type": "string", "description": "Display name of the Admin or Manager." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "dateIso", "monthKey", "closed", "closedByRole", "closedByName", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -266,6 +282,10 @@
     "/users/{userId}/daily_attendance/{dateIso}": {
       "schema": { "$ref": "#/entities/DailyAttendanceDoc" },
       "description": "Per-day attendance snapshot shared between Admin and active Managers."
+    },
+    "/users/{userId}/day_closes/{dateIso}": {
+      "schema": { "$ref": "#/entities/DayCloseDoc" },
+      "description": "Per-day close lock status restricting Manager edits once closed."
     },
     "/users/{userId}/employees/{employeeId}": {
       "schema": { "$ref": "#/entities/Employee" },

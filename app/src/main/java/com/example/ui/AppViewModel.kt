@@ -13,6 +13,7 @@ import com.example.domain.AttendanceRecord
 import com.example.domain.AttendanceStatus
 import com.example.domain.CompanySettings
 import com.example.domain.DailyAttendanceDoc
+import com.example.domain.DayCloseDoc
 import com.example.domain.Employee
 import com.example.domain.EmployeeMonthlyPayrollSummary
 import com.example.domain.ManagerAccount
@@ -88,7 +89,9 @@ data class AppDataSnapshot(
     val monthTransactions: List<PaymentTransaction>,
     val allMonthMetas: List<MonthlyPayrollMeta>,
     val payrollSummaries: List<EmployeeMonthlyPayrollSummary>,
-    val dashboardMetrics: DashboardMetrics
+    val dashboardMetrics: DashboardMetrics,
+    val monthDayCloses: Map<String, DayCloseDoc> = emptyMap(),
+    val todayDayClose: DayCloseDoc? = null
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -132,6 +135,7 @@ class AppViewModel(
     private val currentMonthKey: String = PayrollCalculator.currentMonthKey()
 
     private val _managerMonthRecords = MutableStateFlow<List<AttendanceRecord>>(emptyList())
+    private val _managerMonthDayCloses = MutableStateFlow<List<DayCloseDoc>>(emptyList())
     private var lastSyncedRosterSignature: String? = null
     private val syncedDailyAttendanceKeys = mutableSetOf<String>()
     private val attemptedSubmissionImportIds = mutableSetOf<String>()
@@ -194,6 +198,10 @@ class AppViewModel(
         res.onSuccess { records ->
             _managerMonthRecords.value = records
         }
+        val closesRes = repository.fetchMonthDayCloses(adminUid, monthKey)
+        closesRes.onSuccess { closes ->
+            _managerMonthDayCloses.value = closes
+        }
     }
 
     private fun <T> Flow<T>.unwrapFirestoreErrors(label: String): Flow<Result<T>> =
@@ -241,6 +249,13 @@ class AppViewModel(
         val staffSubmissionsFlow = repository.observeAdminStaffSubmissions(adminUid)
             .unwrapFirestoreErrors("staffSubmissions")
 
+        val selectedMonthDayClosesFlow = _selectedMonthKey
+            .flatMapLatest { mk -> repository.observeDayClosesForMonth(adminUid, mk) }
+            .unwrapFirestoreErrors("selectedMonthDayCloses")
+
+        val todayDayCloseFlow = repository.observeDayCloseDoc(adminUid, todayIso)
+            .unwrapFirestoreErrors("todayDayClose")
+
         return combine(
             employeesFlow,
             settingsFlow,
@@ -254,6 +269,8 @@ class AppViewModel(
             selectedMonthTxFlow,
             managersFlow,
             staffSubmissionsFlow,
+            selectedMonthDayClosesFlow,
+            todayDayCloseFlow,
             _selectedMonthKey,
             _selectedDateIso
         ) { values ->
@@ -269,12 +286,15 @@ class AppViewModel(
             val selTxRes = values[9] as Result<List<PaymentTransaction>>
             val managersRes = values[10] as Result<List<ManagerAccount>>
             val submissionsRes = values[11] as Result<List<StaffSubmission>>
-            val monthKey = values[12] as String
-            val dateIso = values[13] as String
+            val selDayClosesRes = values[12] as Result<List<DayCloseDoc>>
+            val todayDayCloseRes = values[13] as Result<DayCloseDoc?>
+            val monthKey = values[14] as String
+            val dateIso = values[15] as String
 
             val firstFailure = listOf(
                 empRes, setRes, metasRes, todayAttRes, curEntriesRes,
-                curTxRes, selAttRes, selMetaRes, selEntriesRes, selTxRes, managersRes, submissionsRes
+                curTxRes, selAttRes, selMetaRes, selEntriesRes, selTxRes,
+                managersRes, submissionsRes, selDayClosesRes, todayDayCloseRes
             ).firstOrNull { it.isFailure }
 
             if (firstFailure != null) {
@@ -295,6 +315,8 @@ class AppViewModel(
             val selTx = selTxRes.getOrThrow()
             val managers = managersRes.getOrThrow()
             val staffSubmissions = submissionsRes.getOrThrow()
+            val monthDayClosesMap = selDayClosesRes.getOrThrow().associateBy { it.dateIso }
+            val todayDayClose = todayDayCloseRes.getOrNull() ?: monthDayClosesMap[todayIso]
 
             scheduleAdminSharedSync(companyName, employees, todayMonthAtt + selAtt)
             scheduleStaffSubmissionImport(staffSubmissions)
@@ -394,7 +416,9 @@ class AppViewModel(
                         totalSalaryDeductions = curDeductions,
                         salaryPaid = curPaid,
                         remainingSalary = curRemaining
-                    )
+                    ),
+                    monthDayCloses = monthDayClosesMap,
+                    todayDayClose = todayDayClose
                 )
             )
         }
@@ -412,6 +436,11 @@ class AppViewModel(
             .unwrapFirestoreErrors("managerMonthMeta")
         val managerSubmissionsFlow = repository.observeManagerStaffSubmissions(adminUid, session.authUid)
             .unwrapFirestoreErrors("managerSubmissions")
+        val todayDayCloseFlow = repository.observeDayCloseDoc(adminUid, todayIso)
+            .unwrapFirestoreErrors("managerTodayDayClose")
+        val selectedDateDayCloseFlow = _selectedDateIso
+            .flatMapLatest { d -> repository.observeDayCloseDoc(adminUid, d) }
+            .unwrapFirestoreErrors("managerSelectedDayClose")
 
         return combine(
             rosterFlow,
@@ -419,7 +448,10 @@ class AppViewModel(
             selectedDateDocFlow,
             selectedMonthMetaFlow,
             managerSubmissionsFlow,
+            todayDayCloseFlow,
+            selectedDateDayCloseFlow,
             _managerMonthRecords,
+            _managerMonthDayCloses,
             _selectedMonthKey,
             _selectedDateIso
         ) { values ->
@@ -428,12 +460,17 @@ class AppViewModel(
             val selDocRes = values[2] as Result<DailyAttendanceDoc?>
             val selMetaRes = values[3] as Result<MonthlyPayrollMeta?>
             val submissionsRes = values[4] as Result<List<StaffSubmission>>
-            val cachedMonthRecords = values[5] as List<AttendanceRecord>
-            val monthKey = values[6] as String
-            val dateIso = values[7] as String
+            val todayDayCloseRes = values[5] as Result<DayCloseDoc?>
+            val selDayCloseRes = values[6] as Result<DayCloseDoc?>
+            val cachedMonthRecords = values[7] as List<AttendanceRecord>
+            val cachedMonthDayCloses = values[8] as List<DayCloseDoc>
+            val monthKey = values[9] as String
+            val dateIso = values[10] as String
 
-            val firstFailure = listOf(rosterRes, todayDocRes, selDocRes, selMetaRes, submissionsRes)
-                .firstOrNull { it.isFailure }
+            val firstFailure = listOf(
+                rosterRes, todayDocRes, selDocRes, selMetaRes,
+                submissionsRes, todayDayCloseRes, selDayCloseRes
+            ).firstOrNull { it.isFailure }
             if (firstFailure != null) {
                 val errMsg = firstFailure.exceptionOrNull()?.localizedMessage
                     ?: "Access revoked or failed to sync Manager data. Please contact Admin."
@@ -450,6 +487,19 @@ class AppViewModel(
             val todayDoc = todayDocRes.getOrNull()
             val selDateDoc = selDocRes.getOrNull()
             val selMeta = selMetaRes.getOrNull()
+            val todayDayClose = todayDayCloseRes.getOrNull()
+            val selDayClose = selDayCloseRes.getOrNull()
+            val monthDayClosesMap = LinkedHashMap<String, DayCloseDoc>().apply {
+                for (dc in cachedMonthDayCloses) {
+                    if (dc.monthKey == monthKey) put(dc.dateIso, dc)
+                }
+                if (todayDayClose != null && todayDayClose.monthKey == monthKey) {
+                    put(todayDayClose.dateIso, todayDayClose)
+                }
+                if (selDayClose != null && selDayClose.monthKey == monthKey) {
+                    put(selDayClose.dateIso, selDayClose)
+                }
+            }
 
             // Merge live selectedDateDoc and todayDoc onto cachedMonthRecords for instant consistency
             val mergedById = LinkedHashMap<String, AttendanceRecord>()
@@ -539,7 +589,9 @@ class AppViewModel(
                         totalSalaryDeductions = 0.0,
                         salaryPaid = 0.0,
                         remainingSalary = 0.0
-                    )
+                    ),
+                    monthDayCloses = monthDayClosesMap,
+                    todayDayClose = todayDayClose
                 )
             )
         }
@@ -658,6 +710,7 @@ class AppViewModel(
                 )
                 res.onSuccess { summary ->
                     _managerMonthRecords.value = summary.monthRecords
+                    _managerMonthDayCloses.value = summary.monthDayCloses
                     val prefix = if (isAuto) "Auto-synced" else "Synced"
                     val statusText = "$prefix $timeStr (${summary.totalStaffCount} staff)"
                     lastCompletedAutoSyncAtMs = System.currentTimeMillis()
@@ -832,6 +885,75 @@ class AppViewModel(
                 _events.emit("Attendance saved for ${PayrollCalculator.isoToDisplayDate(dateIso)}")
             }.onFailure { err ->
                 _events.emit(err.localizedMessage ?: "Failed to save attendance")
+            }
+        }
+    }
+
+    fun closeDay(
+        dateIso: String,
+        marksToSave: List<AttendanceMarkInput>?,
+        existingMonthRecords: List<AttendanceRecord>
+    ) {
+        viewModelScope.launch {
+            val todayNow = PayrollCalculator.todayIso()
+            if (!isAdmin && dateIso != todayNow) {
+                _events.emit("Manager can only close today's day before midnight. Only Admin can close or edit past days.")
+                return@launch
+            }
+            _isBusy.value = true
+            if (!marksToSave.isNullOrEmpty() && !PayrollCalculator.isFriday(dateIso)) {
+                val saveRes = repository.saveDailyAttendanceBatch(
+                    ownerAdminUid = adminUid,
+                    dateIso = dateIso,
+                    marks = marksToSave,
+                    existingMonthRecords = existingMonthRecords,
+                    markedByRole = if (isAdmin) "ADMIN" else "MANAGER",
+                    markedByName = if (isAdmin) "Admin" else session.managerName.ifBlank { "Manager" }
+                )
+                if (saveRes.isFailure) {
+                    _isBusy.value = false
+                    _events.emit(
+                        saveRes.exceptionOrNull()?.localizedMessage ?: "Failed to save attendance before closing day"
+                    )
+                    return@launch
+                }
+            }
+
+            val closeRes = repository.setDayCloseStatus(
+                ownerAdminUid = adminUid,
+                dateIso = dateIso,
+                closed = true,
+                actorRole = if (isAdmin) "ADMIN" else "MANAGER",
+                actorName = if (isAdmin) "Admin" else session.managerName.ifBlank { "Manager" }
+            )
+            _isBusy.value = false
+            closeRes.onSuccess {
+                if (!isAdmin) {
+                    refreshManagerMonthAttendance(dateIso.substring(0, 7))
+                }
+                _events.emit("Day closed for ${PayrollCalculator.isoToDisplayDate(dateIso)}. Only Admin can edit this day.")
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Failed to close day")
+            }
+        }
+    }
+
+    fun reopenDay(dateIso: String) {
+        if (!isAdmin) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.setDayCloseStatus(
+                ownerAdminUid = adminUid,
+                dateIso = dateIso,
+                closed = false,
+                actorRole = "ADMIN",
+                actorName = "Admin"
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                _events.emit("Day reopened for ${PayrollCalculator.isoToDisplayDate(dateIso)}")
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Failed to reopen day")
             }
         }
     }

@@ -1,6 +1,6 @@
 {
-  "name": "MashaAllah Traders Attendance",
-  "description": "Staff attendance and Friday-aware PKR salary management app for MashaAllah Traders.",
+  "name": "Staff Attendance",
+  "description": "Staff Attendance & Salary Management System with Friday-aware PKR payroll and cloud sync.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

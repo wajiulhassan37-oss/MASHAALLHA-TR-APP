@@ -289,3 +289,17 @@ data class StaffSubmission(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class DayCloseDoc(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val dateIso: String = "",
+    val monthKey: String = "",
+    val closed: Boolean = false,
+    val closedByRole: String = "ADMIN",
+    val closedByName: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)

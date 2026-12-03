@@ -10,38 +10,41 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 
 private val DarkColorScheme = darkColorScheme(
-    primary = EmeraldDarkPrimary,
-    onPrimary = EmeraldDarkOnPrimary,
-    primaryContainer = EmeraldDarkContainer,
-    onPrimaryContainer = EmeraldDarkOnContainer,
-    secondary = GoldDarkSecondary,
-    onSecondary = GoldDarkOnSecondary,
-    secondaryContainer = GoldDarkContainer,
-    onSecondaryContainer = GoldDarkOnContainer,
-    tertiary = TealContainer,
-    onTertiary = TealOnContainer,
+    primary = CorporateDarkPrimary,
+    onPrimary = CorporateDarkOnPrimary,
+    primaryContainer = CorporateDarkContainer,
+    onPrimaryContainer = CorporateDarkOnContainer,
+    secondary = CorporateDarkSecondary,
+    onSecondary = CorporateDarkOnSecondary,
+    secondaryContainer = CorporateDarkSecondaryContainer,
+    onSecondaryContainer = CorporateDarkOnSecondaryContainer,
+    tertiary = CorporateDarkTertiary,
+    onTertiary = CorporateDarkOnTertiary,
+    tertiaryContainer = CorporateDarkTertiaryContainer,
+    onTertiaryContainer = CorporateDarkOnTertiaryContainer,
     background = BackgroundDark,
     onBackground = OnSurfaceDark,
     surface = SurfaceDark,
     onSurface = OnSurfaceDark,
     surfaceVariant = SurfaceVariantDark,
     onSurfaceVariant = OnSurfaceVariantDark,
-    outline = OutlineLight
+    outline = OutlineDark,
+    outlineVariant = OutlineVariantDark
 )
 
 private val LightColorScheme = lightColorScheme(
-    primary = EmeraldPrimary,
-    onPrimary = EmeraldOnPrimary,
-    primaryContainer = EmeraldContainer,
-    onPrimaryContainer = EmeraldOnContainer,
-    secondary = GoldSecondary,
-    onSecondary = GoldOnSecondary,
-    secondaryContainer = GoldContainer,
-    onSecondaryContainer = GoldOnContainer,
-    tertiary = TealTertiary,
-    onTertiary = TealOnTertiary,
-    tertiaryContainer = TealContainer,
-    onTertiaryContainer = TealOnContainer,
+    primary = CorporatePrimary,
+    onPrimary = CorporateOnPrimary,
+    primaryContainer = CorporatePrimaryContainer,
+    onPrimaryContainer = CorporateOnPrimaryContainer,
+    secondary = CorporateSecondary,
+    onSecondary = CorporateOnSecondary,
+    secondaryContainer = CorporateSecondaryContainer,
+    onSecondaryContainer = CorporateOnSecondaryContainer,
+    tertiary = CorporateTertiary,
+    onTertiary = CorporateOnTertiary,
+    tertiaryContainer = CorporateTertiaryContainer,
+    onTertiaryContainer = CorporateOnTertiaryContainer,
     background = BackgroundLight,
     onBackground = OnSurfaceLight,
     surface = SurfaceLight,
@@ -59,7 +62,7 @@ val AppShapes = Shapes(
 )
 
 @Composable
-fun MashaAllahTradersTheme(
+fun StaffManagementTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {

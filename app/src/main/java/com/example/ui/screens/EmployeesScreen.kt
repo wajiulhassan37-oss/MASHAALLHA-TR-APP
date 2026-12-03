@@ -274,7 +274,7 @@ fun EmployeesScreen(
                             if (isManagerMode) {
                                 "Tap + to add a new staff member and sync to Main Admin, or tap Sync Now."
                             } else {
-                                "Add your MashaAllah Traders staff with their monthly basic salary in PKR to begin marking daily attendance."
+                                "Add your staff members with their monthly basic salary in PKR to begin marking daily attendance."
                             }
                         } else {
                             "Try adjusting your search or filter."

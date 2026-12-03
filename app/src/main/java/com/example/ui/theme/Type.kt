@@ -8,6 +8,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
+val BrandDisplayFontFamily = FontFamily(
+    Font(R.font.montserrat, FontWeight.SemiBold),
+    Font(R.font.montserrat, FontWeight.Bold),
+    Font(R.font.montserrat, FontWeight.ExtraBold)
+)
+
 val DisplayFontFamily = FontFamily(
     Font(R.font.plus_jakarta_sans, FontWeight.Normal),
     Font(R.font.plus_jakarta_sans, FontWeight.Medium),
@@ -30,26 +36,28 @@ val MonoFontFamily = FontFamily(
 
 val Typography = Typography(
     displaySmall = TextStyle(
-        fontFamily = DisplayFontFamily,
+        fontFamily = BrandDisplayFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 30.sp,
-        lineHeight = 36.sp
+        fontSize = 26.sp,
+        lineHeight = 32.sp,
+        letterSpacing = 0.4.sp
     ),
     headlineMedium = TextStyle(
-        fontFamily = DisplayFontFamily,
+        fontFamily = BrandDisplayFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 24.sp,
-        lineHeight = 30.sp
+        fontSize = 22.sp,
+        lineHeight = 28.sp,
+        letterSpacing = 0.3.sp
     ),
     headlineSmall = TextStyle(
         fontFamily = DisplayFontFamily,
-        fontWeight = FontWeight.SemiBold,
-        fontSize = 20.sp,
-        lineHeight = 26.sp
+        fontWeight = FontWeight.Bold,
+        fontSize = 19.sp,
+        lineHeight = 25.sp
     ),
     titleLarge = TextStyle(
         fontFamily = DisplayFontFamily,
-        fontWeight = FontWeight.SemiBold,
+        fontWeight = FontWeight.Bold,
         fontSize = 18.sp,
         lineHeight = 24.sp
     ),
@@ -81,7 +89,7 @@ val Typography = Typography(
         fontFamily = BodyFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
-        lineHeight = 16.sp
+        lineHeight = 17.sp
     ),
     labelLarge = TextStyle(
         fontFamily = BodyFontFamily,
@@ -97,8 +105,9 @@ val Typography = Typography(
     ),
     labelSmall = TextStyle(
         fontFamily = BodyFontFamily,
-        fontWeight = FontWeight.Medium,
+        fontWeight = FontWeight.SemiBold,
         fontSize = 11.sp,
-        lineHeight = 14.sp
+        lineHeight = 14.sp,
+        letterSpacing = 0.3.sp
     )
 )

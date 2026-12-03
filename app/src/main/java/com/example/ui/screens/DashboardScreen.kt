@@ -1,9 +1,12 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -25,6 +28,8 @@ import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.MoneyOff
 import androidx.compose.material.icons.filled.Paid
@@ -33,6 +38,7 @@ import androidx.compose.material.icons.filled.PendingActions
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.Weekend
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -45,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -52,10 +59,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.auth.UserRole
 import com.example.domain.PayrollCalculator
 import com.example.ui.AppDataSnapshot
+import com.example.ui.components.APP_OFFICIAL_TITLE
+import com.example.ui.components.CorporateBrandLogo
 import com.example.ui.components.FridayHolidayBadge
+import com.example.ui.theme.BrandDisplayFontFamily
+import com.example.ui.theme.BrandNavy
+import com.example.ui.theme.BrandNavyDeep
+import com.example.ui.theme.BrandRoyalBlue
+import com.example.ui.theme.BrandRoyalBright
+import com.example.ui.theme.BrandSkyGlow
 import com.example.ui.theme.MonoFontFamily
 import com.example.ui.theme.StatusAbsentBg
 import com.example.ui.theme.StatusAbsentFg
@@ -92,66 +108,96 @@ fun DashboardScreen(
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // Hero Business Header Card
+        // Corporate Hero Branding Header Card
         Card(
             modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary)
+            shape = RoundedCornerShape(22.dp),
+            colors = CardDefaults.cardColors(containerColor = BrandNavy),
+            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
         ) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(
-                        Brush.horizontalGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.primary,
-                                MaterialTheme.colorScheme.tertiary
-                            )
+                        Brush.linearGradient(
+                            colors = listOf(BrandNavyDeep, BrandNavy, BrandRoyalBlue)
                         )
                     )
-                    .padding(20.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    drawCircle(
+                        color = BrandSkyGlow.copy(alpha = 0.14f),
+                        radius = size.minDimension * 0.65f,
+                        center = Offset(size.width * 0.94f, size.height * 0.15f)
+                    )
+                    drawCircle(
+                        color = Color.White.copy(alpha = 0.06f),
+                        radius = size.minDimension * 0.45f,
+                        center = Offset(size.width * 0.08f, size.height * 0.95f)
+                    )
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        CorporateBrandLogo(
+                            size = 56.dp,
+                            cornerRadius = 15.dp,
+                            showLightBorder = true
+                        )
                         Column(modifier = Modifier.weight(1f)) {
-                            Surface(
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.18f),
-                                shape = RoundedCornerShape(50)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = if (isAdmin) "ADMIN PORTAL" else "MANAGER · ${snapshot.activeUserDisplayName.uppercase()}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimary,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
+                                Surface(
+                                    color = Color.White.copy(alpha = 0.18f),
+                                    shape = RoundedCornerShape(50)
+                                ) {
+                                    Text(
+                                        text = if (isAdmin) "ADMIN PORTAL" else "MANAGER · ${snapshot.activeUserDisplayName.uppercase()}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                                    )
+                                }
+                                if (metrics.todayIsFriday) {
+                                    FridayHolidayBadge()
+                                }
                             }
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = snapshot.companyName,
-                                style = MaterialTheme.typography.headlineSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onPrimary
+                                text = APP_OFFICIAL_TITLE,
+                                style = MaterialTheme.typography.titleMedium.copy(
+                                    fontFamily = BrandDisplayFontFamily,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.45.sp,
+                                    lineHeight = 20.sp
+                                ),
+                                color = Color.White
                             )
+                            Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = "Today: ${metrics.todayDisplayDate} · ${monthInfo.displayTitle}",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                                color = Color.White.copy(alpha = 0.86f)
                             )
-                        }
-                        if (metrics.todayIsFriday) {
-                            FridayHolidayBadge()
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(4.dp))
                     Surface(
-                        color = MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.14f),
+                        color = Color.White.copy(alpha = 0.14f),
                         shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -168,19 +214,19 @@ fun DashboardScreen(
                                 Icon(
                                     imageVector = Icons.Filled.Weekend,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    tint = Color.White,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
                                     text = "Friday Weekly Holiday Auto-Excluded",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onPrimary
+                                    color = Color.White
                                 )
                             }
                             Text(
                                 text = "${monthInfo.totalWorkingDays}/${monthInfo.totalCalendarDays} work days",
                                 style = MaterialTheme.typography.labelMedium.copy(fontFamily = MonoFontFamily),
-                                color = MaterialTheme.colorScheme.onPrimary,
+                                color = Color.White,
                                 fontWeight = FontWeight.Bold
                             )
                         }
@@ -194,6 +240,7 @@ fun DashboardScreen(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
             elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
         ) {
             Row(
@@ -205,18 +252,30 @@ fun DashboardScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.CloudSync,
-                        contentDescription = null,
-                        tint = if (isOnline) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.error
-                        }
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (isOnline) MaterialTheme.colorScheme.primaryContainer
+                                else MaterialTheme.colorScheme.errorContainer
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.CloudSync,
+                            contentDescription = null,
+                            tint = if (isOnline) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.error
+                            },
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                     Column {
                         Text(
                             text = if (pendingSubmissionsCount > 0) {
@@ -245,6 +304,7 @@ fun DashboardScreen(
                     enabled = !isSyncing,
                     onClick = onSyncNow,
                     shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)),
                     modifier = Modifier.testTag("dashboard_sync_button")
                 ) {
                     if (isSyncing) {
@@ -261,19 +321,26 @@ fun DashboardScreen(
             }
         }
 
-        // Attendance KPI Grid
-        Text(
-            text = "Today's Staff Overview",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
-        )
+        // Today's Day Close Status Card
+        val todayClosed = snapshot.todayDayClose?.closed == true
         Card(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .clickable(onClick = onNavigateEmployees)
-                .testTag("dashboard_total_staff_card"),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                .clickable(onClick = onNavigateDailyAttendance)
+                .testTag("dashboard_day_close_card"),
+            colors = CardDefaults.cardColors(
+                containerColor = if (todayClosed) {
+                    MaterialTheme.colorScheme.errorContainer
+                } else {
+                    MaterialTheme.colorScheme.surface
+                }
+            ),
+            border = BorderStroke(
+                1.dp,
+                if (todayClosed) MaterialTheme.colorScheme.error.copy(alpha = 0.35f)
+                else MaterialTheme.colorScheme.outlineVariant
+            ),
             elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
         ) {
             Row(
@@ -285,11 +352,102 @@ fun DashboardScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Box(
                         modifier = Modifier
                             .size(40.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (todayClosed) MaterialTheme.colorScheme.error.copy(alpha = 0.14f)
+                                else MaterialTheme.colorScheme.primaryContainer
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (todayClosed) Icons.Filled.Lock else Icons.Filled.LockOpen,
+                            contentDescription = null,
+                            tint = if (todayClosed) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Column {
+                        Text(
+                            text = if (todayClosed) {
+                                "Today Closed (${metrics.todayDisplayDate})"
+                            } else {
+                                "Today Open (${metrics.todayDisplayDate})"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = if (todayClosed) {
+                                MaterialTheme.colorScheme.onErrorContainer
+                            } else {
+                                MaterialTheme.colorScheme.onSurface
+                            }
+                        )
+                        Text(
+                            text = if (todayClosed) {
+                                val by = snapshot.todayDayClose?.closedByName?.ifBlank { "Closed" } ?: "Closed"
+                                "Closed by $by · Only Admin can edit closed days"
+                            } else {
+                                "Close day before midnight to lock edits for Manager"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (todayClosed) {
+                                MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.85f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                }
+                OutlinedButton(
+                    onClick = onNavigateDailyAttendance,
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text(if (todayClosed) (if (isAdmin) "Manage" else "View") else "Close Day")
+                }
+            }
+        }
+
+        // Attendance KPI Section
+        Text(
+            text = "Today's Staff Overview",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground
+        )
+
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .clickable(onClick = onNavigateEmployees)
+                .testTag("dashboard_total_staff_card"),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(MaterialTheme.colorScheme.primaryContainer),
                         contentAlignment = Alignment.Center
@@ -298,7 +456,7 @@ fun DashboardScreen(
                             imageVector = Icons.Filled.Groups,
                             contentDescription = "Total Staff",
                             tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(24.dp)
                         )
                     }
                     Column {
@@ -314,59 +472,115 @@ fun DashboardScreen(
                         )
                     }
                 }
-                Text(
-                    text = "${metrics.totalEmployees}",
-                    style = MaterialTheme.typography.headlineSmall.copy(fontFamily = MonoFontFamily),
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary
-                )
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text(
+                        text = "${metrics.totalEmployees}",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontFamily = MonoFontFamily),
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
             }
         }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            DashboardKpiCard(
-                title = "Active Staff",
-                value = "${metrics.totalActiveEmployees}",
-                icon = Icons.Filled.Groups,
-                badgeBg = MaterialTheme.colorScheme.primaryContainer,
-                badgeFg = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.weight(1f),
-                onClick = onNavigateEmployees
-            )
-            DashboardKpiCard(
-                title = if (metrics.todayIsFriday) "Friday Holiday" else "Today Present",
-                value = "${metrics.todayPresent}",
-                icon = Icons.Filled.CheckCircle,
-                badgeBg = StatusPresentBg,
-                badgeFg = StatusPresentFg,
-                modifier = Modifier.weight(1f),
-                onClick = onNavigateDailyAttendance
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            DashboardKpiCard(
-                title = "Today Absent",
-                value = "${metrics.todayAbsent}",
-                icon = Icons.Filled.EventBusy,
-                badgeBg = StatusAbsentBg,
-                badgeFg = StatusAbsentFg,
-                modifier = Modifier.weight(1f),
-                onClick = onNavigateDailyAttendance
-            )
-            DashboardKpiCard(
-                title = "On Leave",
-                value = "${metrics.todayOnLeave}",
-                icon = Icons.Filled.Badge,
-                badgeBg = StatusPaidLeaveBg,
-                badgeFg = StatusPaidLeaveFg,
-                modifier = Modifier.weight(1f),
-                onClick = onNavigateDailyAttendance
-            )
+
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val useFourCols = maxWidth >= 640.dp
+            if (useFourCols) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    DashboardKpiCard(
+                        title = "Active Staff",
+                        value = "${metrics.totalActiveEmployees}",
+                        icon = Icons.Filled.Groups,
+                        badgeBg = MaterialTheme.colorScheme.primaryContainer,
+                        badgeFg = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.weight(1f),
+                        onClick = onNavigateEmployees
+                    )
+                    DashboardKpiCard(
+                        title = if (metrics.todayIsFriday) "Friday Holiday" else "Today Present",
+                        value = "${metrics.todayPresent}",
+                        icon = Icons.Filled.CheckCircle,
+                        badgeBg = StatusPresentBg,
+                        badgeFg = StatusPresentFg,
+                        modifier = Modifier.weight(1f),
+                        onClick = onNavigateDailyAttendance
+                    )
+                    DashboardKpiCard(
+                        title = "Today Absent",
+                        value = "${metrics.todayAbsent}",
+                        icon = Icons.Filled.EventBusy,
+                        badgeBg = StatusAbsentBg,
+                        badgeFg = StatusAbsentFg,
+                        modifier = Modifier.weight(1f),
+                        onClick = onNavigateDailyAttendance
+                    )
+                    DashboardKpiCard(
+                        title = "On Leave",
+                        value = "${metrics.todayOnLeave}",
+                        icon = Icons.Filled.Badge,
+                        badgeBg = StatusPaidLeaveBg,
+                        badgeFg = StatusPaidLeaveFg,
+                        modifier = Modifier.weight(1f),
+                        onClick = onNavigateDailyAttendance
+                    )
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        DashboardKpiCard(
+                            title = "Active Staff",
+                            value = "${metrics.totalActiveEmployees}",
+                            icon = Icons.Filled.Groups,
+                            badgeBg = MaterialTheme.colorScheme.primaryContainer,
+                            badgeFg = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f),
+                            onClick = onNavigateEmployees
+                        )
+                        DashboardKpiCard(
+                            title = if (metrics.todayIsFriday) "Friday Holiday" else "Today Present",
+                            value = "${metrics.todayPresent}",
+                            icon = Icons.Filled.CheckCircle,
+                            badgeBg = StatusPresentBg,
+                            badgeFg = StatusPresentFg,
+                            modifier = Modifier.weight(1f),
+                            onClick = onNavigateDailyAttendance
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        DashboardKpiCard(
+                            title = "Today Absent",
+                            value = "${metrics.todayAbsent}",
+                            icon = Icons.Filled.EventBusy,
+                            badgeBg = StatusAbsentBg,
+                            badgeFg = StatusAbsentFg,
+                            modifier = Modifier.weight(1f),
+                            onClick = onNavigateDailyAttendance
+                        )
+                        DashboardKpiCard(
+                            title = "On Leave",
+                            value = "${metrics.todayOnLeave}",
+                            icon = Icons.Filled.Badge,
+                            badgeBg = StatusPaidLeaveBg,
+                            badgeFg = StatusPaidLeaveFg,
+                            modifier = Modifier.weight(1f),
+                            onClick = onNavigateDailyAttendance
+                        )
+                    }
+                }
+            }
         }
 
         if (isAdmin) {
@@ -374,53 +588,103 @@ fun DashboardScreen(
             Text(
                 text = "${monthInfo.displayTitle} Payroll Summary (PKR)",
                 style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.onBackground
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                DashboardKpiCard(
-                    title = "Month Salary Total",
-                    value = PayrollCalculator.formatPkr(metrics.currentMonthSalaryTotal),
-                    icon = Icons.Filled.AccountBalanceWallet,
-                    badgeBg = MaterialTheme.colorScheme.primaryContainer,
-                    badgeFg = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.weight(1f),
-                    onClick = onNavigateSalary
-                )
-                DashboardKpiCard(
-                    title = "Total Deductions",
-                    value = PayrollCalculator.formatPkr(metrics.totalSalaryDeductions),
-                    icon = Icons.Filled.MoneyOff,
-                    badgeBg = StatusAbsentBg,
-                    badgeFg = StatusAbsentFg,
-                    modifier = Modifier.weight(1f),
-                    onClick = onNavigateSalary
-                )
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                DashboardKpiCard(
-                    title = "Salary Paid",
-                    value = PayrollCalculator.formatPkr(metrics.salaryPaid),
-                    icon = Icons.Filled.Paid,
-                    badgeBg = StatusPresentBg,
-                    badgeFg = StatusPresentFg,
-                    modifier = Modifier.weight(1f),
-                    onClick = onNavigateSalary
-                )
-                DashboardKpiCard(
-                    title = "Remaining Salary",
-                    value = PayrollCalculator.formatPkr(metrics.remainingSalary),
-                    icon = Icons.Filled.PendingActions,
-                    badgeBg = StatusUnpaidLeaveBg,
-                    badgeFg = StatusUnpaidLeaveFg,
-                    modifier = Modifier.weight(1f),
-                    onClick = onNavigateSalary
-                )
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val useFourCols = maxWidth >= 680.dp
+                if (useFourCols) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        DashboardKpiCard(
+                            title = "Month Salary Total",
+                            value = PayrollCalculator.formatPkr(metrics.currentMonthSalaryTotal),
+                            icon = Icons.Filled.AccountBalanceWallet,
+                            badgeBg = MaterialTheme.colorScheme.primaryContainer,
+                            badgeFg = MaterialTheme.colorScheme.onPrimaryContainer,
+                            modifier = Modifier.weight(1f),
+                            onClick = onNavigateSalary
+                        )
+                        DashboardKpiCard(
+                            title = "Total Deductions",
+                            value = PayrollCalculator.formatPkr(metrics.totalSalaryDeductions),
+                            icon = Icons.Filled.MoneyOff,
+                            badgeBg = StatusAbsentBg,
+                            badgeFg = StatusAbsentFg,
+                            modifier = Modifier.weight(1f),
+                            onClick = onNavigateSalary
+                        )
+                        DashboardKpiCard(
+                            title = "Salary Paid",
+                            value = PayrollCalculator.formatPkr(metrics.salaryPaid),
+                            icon = Icons.Filled.Paid,
+                            badgeBg = StatusPresentBg,
+                            badgeFg = StatusPresentFg,
+                            modifier = Modifier.weight(1f),
+                            onClick = onNavigateSalary
+                        )
+                        DashboardKpiCard(
+                            title = "Remaining Salary",
+                            value = PayrollCalculator.formatPkr(metrics.remainingSalary),
+                            icon = Icons.Filled.PendingActions,
+                            badgeBg = StatusUnpaidLeaveBg,
+                            badgeFg = StatusUnpaidLeaveFg,
+                            modifier = Modifier.weight(1f),
+                            onClick = onNavigateSalary
+                        )
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            DashboardKpiCard(
+                                title = "Month Salary Total",
+                                value = PayrollCalculator.formatPkr(metrics.currentMonthSalaryTotal),
+                                icon = Icons.Filled.AccountBalanceWallet,
+                                badgeBg = MaterialTheme.colorScheme.primaryContainer,
+                                badgeFg = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.weight(1f),
+                                onClick = onNavigateSalary
+                            )
+                            DashboardKpiCard(
+                                title = "Total Deductions",
+                                value = PayrollCalculator.formatPkr(metrics.totalSalaryDeductions),
+                                icon = Icons.Filled.MoneyOff,
+                                badgeBg = StatusAbsentBg,
+                                badgeFg = StatusAbsentFg,
+                                modifier = Modifier.weight(1f),
+                                onClick = onNavigateSalary
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            DashboardKpiCard(
+                                title = "Salary Paid",
+                                value = PayrollCalculator.formatPkr(metrics.salaryPaid),
+                                icon = Icons.Filled.Paid,
+                                badgeBg = StatusPresentBg,
+                                badgeFg = StatusPresentFg,
+                                modifier = Modifier.weight(1f),
+                                onClick = onNavigateSalary
+                            )
+                            DashboardKpiCard(
+                                title = "Remaining Salary",
+                                value = PayrollCalculator.formatPkr(metrics.remainingSalary),
+                                icon = Icons.Filled.PendingActions,
+                                badgeBg = StatusUnpaidLeaveBg,
+                                badgeFg = StatusUnpaidLeaveFg,
+                                modifier = Modifier.weight(1f),
+                                onClick = onNavigateSalary
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -428,7 +692,8 @@ fun DashboardScreen(
         Text(
             text = "Quick Actions",
             style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onBackground
         )
         if (isAdmin) {
             Row(
@@ -439,9 +704,10 @@ fun DashboardScreen(
                     onClick = onNavigateDailyAttendance,
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .height(50.dp)
                         .testTag("quick_mark_attendance_button"),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandRoyalBright)
                 ) {
                     Icon(Icons.Filled.EventAvailable, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.size(6.dp))
@@ -451,9 +717,10 @@ fun DashboardScreen(
                     onClick = onNavigateSalary,
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .height(50.dp)
                         .testTag("quick_payroll_button"),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
                     Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.size(6.dp))
@@ -468,9 +735,10 @@ fun DashboardScreen(
                     onClick = onNavigateManagers,
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .height(50.dp)
                         .testTag("quick_managers_button"),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
                     Icon(Icons.Filled.ManageAccounts, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.size(6.dp))
@@ -480,9 +748,10 @@ fun DashboardScreen(
                     onClick = onNavigateReports,
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .height(50.dp)
                         .testTag("quick_reports_button"),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
                     Icon(Icons.Filled.Assessment, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.size(6.dp))
@@ -498,9 +767,10 @@ fun DashboardScreen(
                     onClick = onNavigateDailyAttendance,
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .height(50.dp)
                         .testTag("quick_mark_attendance_button"),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandRoyalBright)
                 ) {
                     Icon(Icons.Filled.EventAvailable, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.size(6.dp))
@@ -510,9 +780,10 @@ fun DashboardScreen(
                     onClick = onNavigateEmployees,
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .height(50.dp)
                         .testTag("quick_add_staff_button"),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
                     Icon(Icons.Filled.Groups, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.size(6.dp))
@@ -527,9 +798,10 @@ fun DashboardScreen(
                     onClick = onNavigateAttendanceHistory,
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .height(50.dp)
                         .testTag("quick_history_button"),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
                     Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.size(6.dp))
@@ -539,9 +811,10 @@ fun DashboardScreen(
                     onClick = onNavigateReports,
                     modifier = Modifier
                         .weight(1f)
-                        .height(48.dp)
+                        .height(50.dp)
                         .testTag("quick_reports_button"),
-                    shape = RoundedCornerShape(12.dp)
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
                 ) {
                     Icon(Icons.Filled.Assessment, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.size(6.dp))
@@ -569,6 +842,7 @@ private fun DashboardKpiCard(
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onClick),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
         Column(
@@ -577,8 +851,8 @@ private fun DashboardKpiCard(
         ) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .size(38.dp)
+                    .clip(RoundedCornerShape(11.dp))
                     .background(badgeBg),
                 contentAlignment = Alignment.Center
             ) {

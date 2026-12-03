@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_mashaallah_logo_1796234872881"
+        android:drawable="@drawable/img_corporate_logo_1796315999086"
         android:gravity="center" />
 </layer-list>

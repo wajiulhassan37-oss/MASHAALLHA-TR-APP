@@ -546,3 +546,116 @@ test("Manager can submit new staff over internet and Admin can sync & assign emp
     })
   );
 });
+
+test("Day Close locks attendance edits for Manager while Admin retains full edit and reopen control", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID).firestore();
+  const managerDb = testEnv.authenticatedContext(MANAGER_UID).firestore();
+  const created = new Date(Date.now() - 10000);
+
+  await assertSucceeds(
+    adminDb.doc(`manager_logins/${VALID_TOKEN}`).set({
+      adminUid: ADMIN_UID,
+      managerId: "mgr_1",
+      managerName: "Bilal Manager",
+      mobile: "03001234567",
+      companyName: "MashaAllah Traders",
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    managerDb.doc(`users/${ADMIN_UID}/manager_memberships/${MANAGER_UID}`).set({
+      adminUid: ADMIN_UID,
+      memberUid: MANAGER_UID,
+      managerId: "mgr_1",
+      managerName: "Bilal Manager",
+      loginToken: VALID_TOKEN,
+      active: true,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Manager marks attendance before closing the day
+  await assertSucceeds(
+    managerDb.doc(`users/${ADMIN_UID}/attendance/2026-12-03_emp_1`).set({
+      userId: ADMIN_UID,
+      employeeId: "emp_1",
+      employeeCode: "MT-001",
+      employeeName: "Zain Ali",
+      dateIso: "2026-12-03",
+      monthKey: "2026-12",
+      status: "PRESENT",
+      note: "",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Manager closes the day before midnight
+  await assertSucceeds(
+    managerDb.doc(`users/${ADMIN_UID}/day_closes/2026-12-03`).set({
+      userId: ADMIN_UID,
+      dateIso: "2026-12-03",
+      monthKey: "2026-12",
+      closed: true,
+      closedByRole: "MANAGER",
+      closedByName: "Bilal Manager",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Manager can no longer edit attendance or reopen the closed day
+  await assertFails(
+    managerDb.doc(`users/${ADMIN_UID}/attendance/2026-12-03_emp_1`).update({
+      status: "ABSENT",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    managerDb.doc(`users/${ADMIN_UID}/daily_attendance/2026-12-03`).set({
+      userId: ADMIN_UID,
+      dateIso: "2026-12-03",
+      monthKey: "2026-12",
+      markedByRole: "MANAGER",
+      markedByName: "Bilal Manager",
+      marks: [],
+      createdAt: new Date(Date.now() - 1000),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertFails(
+    managerDb.doc(`users/${ADMIN_UID}/day_closes/2026-12-03`).update({
+      closed: false,
+      closedByRole: "MANAGER",
+      closedByName: "Bilal Manager",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Admin can still edit attendance on the closed day and can reopen it
+  await assertSucceeds(
+    adminDb.doc(`users/${ADMIN_UID}/attendance/2026-12-03_emp_1`).update({
+      status: "PAID_LEAVE",
+      updatedAt: new Date(Date.now() - 900),
+    })
+  );
+  await assertSucceeds(
+    adminDb.doc(`users/${ADMIN_UID}/day_closes/2026-12-03`).update({
+      closed: false,
+      closedByRole: "ADMIN",
+      closedByName: "Admin",
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+
+  // Once reopened by Admin, Manager can edit again
+  await assertSucceeds(
+    managerDb.doc(`users/${ADMIN_UID}/attendance/2026-12-03_emp_1`).update({
+      status: "PRESENT",
+      updatedAt: new Date(Date.now() - 700),
+    })
+  );
+});
