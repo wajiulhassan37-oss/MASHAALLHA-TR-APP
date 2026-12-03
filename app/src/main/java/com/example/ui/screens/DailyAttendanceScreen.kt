@@ -1,0 +1,450 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.CalendarToday
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Weekend
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.domain.AttendanceMarkInput
+import com.example.domain.AttendanceRecord
+import com.example.domain.AttendanceStatus
+import com.example.domain.Employee
+import com.example.domain.PayrollCalculator
+import com.example.ui.components.EmptyStateCard
+import com.example.ui.components.FridayHolidayBadge
+import com.example.ui.components.StatusChip
+import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.StatusAbsentBg
+import com.example.ui.theme.StatusAbsentFg
+import com.example.ui.theme.StatusFridayBg
+import com.example.ui.theme.StatusFridayFg
+import com.example.ui.theme.StatusPaidLeaveBg
+import com.example.ui.theme.StatusPaidLeaveFg
+import com.example.ui.theme.StatusPresentBg
+import com.example.ui.theme.StatusPresentFg
+import com.example.ui.theme.StatusUnpaidLeaveBg
+import com.example.ui.theme.StatusUnpaidLeaveFg
+import java.util.Calendar
+import java.util.GregorianCalendar
+import java.util.Locale
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun DailyAttendanceScreen(
+    selectedDateIso: String,
+    employees: List<Employee>,
+    monthAttendance: List<AttendanceRecord>,
+    isMonthLocked: Boolean,
+    isBusy: Boolean,
+    showSalaryDetails: Boolean = true,
+    onSelectDateIso: (String) -> Unit,
+    onSaveAttendance: (dateIso: String, marks: List<AttendanceMarkInput>) -> Unit,
+    onNavigateEmployees: () -> Unit
+) {
+    val activeEmployees = remember(employees) { employees.filter { it.active } }
+    val isFriday = remember(selectedDateIso) { PayrollCalculator.isFriday(selectedDateIso) }
+    val displayDate = remember(selectedDateIso) { PayrollCalculator.isoToDisplayDate(selectedDateIso) }
+    val savedForDate = remember(monthAttendance, selectedDateIso) {
+        monthAttendance.filter { it.dateIso == selectedDateIso }.associateBy { it.employeeId }
+    }
+
+    val draftStatuses = remember { mutableStateMapOf<String, AttendanceStatus>() }
+    var showDatePicker by remember { mutableStateOf(false) }
+
+    LaunchedEffect(selectedDateIso, activeEmployees, savedForDate) {
+        draftStatuses.clear()
+        for (emp in activeEmployees) {
+            draftStatuses[emp.id] = savedForDate[emp.id]?.attendanceStatus() ?: AttendanceStatus.PRESENT
+        }
+    }
+
+    fun shiftDate(deltaDays: Int) {
+        val parts = selectedDateIso.split("-")
+        if (parts.size == 3) {
+            val cal = GregorianCalendar(parts[0].toInt(), parts[1].toInt() - 1, parts[2].toInt())
+            cal.add(Calendar.DAY_OF_MONTH, deltaDays)
+            val nextIso = String.format(
+                Locale.US,
+                "%04d-%02d-%02d",
+                cal.get(Calendar.YEAR),
+                cal.get(Calendar.MONTH) + 1,
+                cal.get(Calendar.DAY_OF_MONTH)
+            )
+            onSelectDateIso(nextIso)
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Date Navigation Header
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 10.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+            elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    IconButton(onClick = { shiftDate(-1) }) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, contentDescription = "Previous day")
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        IconButton(onClick = { showDatePicker = true }) {
+                            Icon(
+                                imageVector = Icons.Filled.CalendarToday,
+                                contentDescription = "Select date",
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = displayDate,
+                                style = MaterialTheme.typography.titleMedium.copy(fontFamily = MonoFontFamily),
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (isFriday) "Friday · Paid Weekly Holiday" else "Working Day",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isFriday) StatusFridayFg else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    IconButton(onClick = { shiftDate(1) }) {
+                        Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = "Next day")
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (savedForDate.isNotEmpty() && !isFriday) {
+                        StatusChip(
+                            text = "Saved (${savedForDate.size} marked) · Editable",
+                            bg = StatusPresentBg,
+                            fg = StatusPresentFg,
+                            icon = Icons.Filled.CheckCircle
+                        )
+                    } else if (!isFriday) {
+                        StatusChip(
+                            text = "Not Saved Yet",
+                            bg = StatusUnpaidLeaveBg,
+                            fg = StatusUnpaidLeaveFg
+                        )
+                    } else {
+                        FridayHolidayBadge()
+                    }
+
+                    TextButton(onClick = { onSelectDateIso(PayrollCalculator.todayIso()) }) {
+                        Text("Today")
+                    }
+                }
+            }
+        }
+
+        if (isMonthLocked) {
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer,
+                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Text(
+                        text = if (showSalaryDetails) {
+                            "This payroll month is finalized & locked. Unlock the month in Salary Management to edit attendance."
+                        } else {
+                            "This payroll month is finalized & locked by Admin."
+                        },
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                }
+            }
+        }
+
+        if (isFriday) {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                colors = CardDefaults.cardColors(containerColor = StatusFridayBg)
+            ) {
+                Row(
+                    modifier = Modifier.padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Weekend,
+                        contentDescription = null,
+                        tint = StatusFridayFg,
+                        modifier = Modifier.size(28.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "Friday Official Weekly Holiday",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = StatusFridayFg
+                        )
+                        Text(
+                            text = "Every Friday is automatically treated as a paid weekly holiday for MashaAllah Traders. Staff cannot be marked absent or unpaid leave on Fridays.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = StatusFridayFg
+                        )
+                    }
+                }
+            }
+        }
+
+        if (activeEmployees.isEmpty()) {
+            BoxFallbackEmptyEmployees(
+                canManageEmployees = showSalaryDetails,
+                onNavigateEmployees = onNavigateEmployees
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                if (!isFriday && !isMonthLocked) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    activeEmployees.forEach { emp ->
+                                        draftStatuses[emp.id] = AttendanceStatus.PRESENT
+                                    }
+                                }
+                            ) {
+                                Icon(Icons.Filled.DoneAll, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.size(6.dp))
+                                Text("Mark All Present")
+                            }
+                        }
+                    }
+                }
+
+                items(activeEmployees, key = { it.id }) { emp ->
+                    val currentStatus = draftStatuses[emp.id] ?: AttendanceStatus.PRESENT
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = emp.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = if (showSalaryDetails) {
+                                            "${emp.employeeCode} · ${PayrollCalculator.formatPkr(emp.basicSalaryPkr)}/mo"
+                                        } else {
+                                            "${emp.employeeCode} · Active Staff"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (isFriday) {
+                                    FridayHolidayBadge()
+                                }
+                            }
+
+                            if (!isFriday) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    AttendanceStatus.entries.forEach { statusOption ->
+                                        val selected = currentStatus == statusOption
+                                        val (selBg, selFg) = when (statusOption) {
+                                            AttendanceStatus.PRESENT -> StatusPresentBg to StatusPresentFg
+                                            AttendanceStatus.ABSENT -> StatusAbsentBg to StatusAbsentFg
+                                            AttendanceStatus.PAID_LEAVE -> StatusPaidLeaveBg to StatusPaidLeaveFg
+                                            AttendanceStatus.UNPAID_LEAVE -> StatusUnpaidLeaveBg to StatusUnpaidLeaveFg
+                                        }
+                                        FilterChip(
+                                            selected = selected,
+                                            enabled = !isMonthLocked && !isBusy,
+                                            onClick = { draftStatuses[emp.id] = statusOption },
+                                            label = { Text(statusOption.label) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = selBg,
+                                                selectedLabelColor = selFg
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!isFriday && !isMonthLocked) {
+                Surface(
+                    shadowElevation = 6.dp,
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Button(
+                        enabled = !isBusy,
+                        onClick = {
+                            val marks = activeEmployees.map { emp ->
+                                AttendanceMarkInput(
+                                    employeeId = emp.id,
+                                    employeeCode = emp.employeeCode,
+                                    employeeName = emp.name,
+                                    status = draftStatuses[emp.id] ?: AttendanceStatus.PRESENT
+                                )
+                            }
+                            onSaveAttendance(selectedDateIso, marks)
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                            .height(50.dp)
+                            .testTag("save_attendance_button")
+                    ) {
+                        Icon(Icons.Filled.Save, contentDescription = null)
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text(
+                            text = if (isBusy) "Saving Attendance..." else "Save Attendance ($displayDate)",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showDatePicker) {
+        val datePickerState = rememberDatePickerState()
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val millis = datePickerState.selectedDateMillis
+                        if (millis != null) {
+                            onSelectDateIso(PayrollCalculator.todayIso(millis))
+                        }
+                        showDatePicker = false
+                    }
+                ) { Text("OK") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+}
+
+@Composable
+private fun BoxFallbackEmptyEmployees(
+    canManageEmployees: Boolean,
+    onNavigateEmployees: () -> Unit
+) {
+    Column(modifier = Modifier.padding(16.dp)) {
+        EmptyStateCard(
+            icon = Icons.Filled.Groups,
+            title = "No Active Employees",
+            subtitle = if (canManageEmployees) {
+                "Add active employees before marking daily attendance."
+            } else {
+                "Ask your Admin to add active staff members before marking attendance."
+            },
+            action = if (canManageEmployees) {
+                {
+                    Button(onClick = onNavigateEmployees) {
+                        Text("Go to Employees")
+                    }
+                }
+            } else null
+        )
+    }
+}

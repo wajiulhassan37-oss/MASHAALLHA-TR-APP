@@ -1,0 +1,398 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidLoginToken(token) {
+      return token is string && token.size() == 64 && token.matches('^[a-f0-9]{64}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidServerTimestamps(data, isCreate) {
+      return data.updatedAt is timestamp && data.updatedAt <= request.time &&
+        (isCreate ? (data.createdAt is timestamp && data.createdAt <= request.time)
+                  : (data.createdAt == existing().createdAt));
+    }
+
+    // Verified Manager check (only used on single-doc get/create/update, NEVER in allow list)
+    function isActiveManager(userId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/users/$(userId)/manager_memberships/$(request.auth.uid)) &&
+             get(/databases/$(database)/documents/users/$(userId)/manager_memberships/$(request.auth.uid)).data.active == true &&
+             exists(/databases/$(database)/documents/manager_logins/$(get(/databases/$(database)/documents/users/$(userId)/manager_memberships/$(request.auth.uid)).data.loginToken)) &&
+             get(/databases/$(database)/documents/manager_logins/$(get(/databases/$(database)/documents/users/$(userId)/manager_memberships/$(request.auth.uid)).data.loginToken)).data.adminUid == userId &&
+             get(/databases/$(database)/documents/manager_logins/$(get(/databases/$(database)/documents/users/$(userId)/manager_memberships/$(request.auth.uid)).data.loginToken)).data.active == true;
+    }
+
+    function isValidEmployee(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.employeeCode is string && data.employeeCode.size() >= 1 && data.employeeCode.size() <= 20 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.mobile is string && data.mobile.size() <= 25 &&
+             data.basicSalaryPkr is number && data.basicSalaryPkr >= 0 && data.basicSalaryPkr <= 10000000 &&
+             data.joiningDate is string && data.joiningDate.size() == 10 &&
+             data.active is bool;
+    }
+
+    function isValidAttendanceRecord(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.employeeId is string && data.employeeId.size() >= 1 && data.employeeId.size() <= 128 &&
+             data.employeeCode is string && data.employeeCode.size() >= 1 && data.employeeCode.size() <= 20 &&
+             data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 80 &&
+             data.dateIso is string && data.dateIso.size() == 10 && data.dateIso.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+             data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^\\d{4}-\\d{2}$') &&
+             data.status in ['PRESENT', 'ABSENT', 'PAID_LEAVE', 'UNPAID_LEAVE'] &&
+             data.note is string && data.note.size() <= 200;
+    }
+
+    function isValidDailyAttendanceDoc(data, userId, dateIso) {
+      return data.userId is string && data.userId == userId &&
+             data.dateIso is string && data.dateIso == dateIso && data.dateIso.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+             data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^\\d{4}-\\d{2}$') &&
+             data.markedByRole in ['ADMIN', 'MANAGER'] &&
+             data.markedByName is string && data.markedByName.size() >= 1 && data.markedByName.size() <= 80 &&
+             data.marks is list && data.marks.size() <= 500 &&
+             (data.marks.size() == 0 || (
+               data.marks[0] is map &&
+               data.marks[0].employeeId is string && data.marks[0].employeeId.size() >= 1 && data.marks[0].employeeId.size() <= 128 &&
+               data.marks[0].employeeCode is string && data.marks[0].employeeCode.size() >= 1 && data.marks[0].employeeCode.size() <= 20 &&
+               data.marks[0].employeeName is string && data.marks[0].employeeName.size() >= 1 && data.marks[0].employeeName.size() <= 80 &&
+               data.marks[0].status in ['PRESENT', 'ABSENT', 'PAID_LEAVE', 'UNPAID_LEAVE']
+             ));
+    }
+
+    function isValidTeamRoster(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 80 &&
+             data.staff is list && data.staff.size() <= 500 &&
+             (data.staff.size() == 0 || (
+               data.staff[0] is map &&
+               data.staff[0].id is string && data.staff[0].id.size() >= 1 && data.staff[0].id.size() <= 128 &&
+               data.staff[0].employeeCode is string && data.staff[0].employeeCode.size() >= 1 && data.staff[0].employeeCode.size() <= 20 &&
+               data.staff[0].name is string && data.staff[0].name.size() >= 1 && data.staff[0].name.size() <= 80 &&
+               data.staff[0].joiningDate is string && data.staff[0].joiningDate.size() == 10 &&
+               data.staff[0].active is bool
+             ));
+    }
+
+    function isValidManagerAccount(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.mobile is string && data.mobile.size() >= 7 && data.mobile.size() <= 25 &&
+             isValidLoginToken(data.loginToken) &&
+             data.active is bool;
+    }
+
+    function isValidManagerLogin(data) {
+      return data.adminUid is string && data.adminUid.size() >= 1 && data.adminUid.size() <= 128 &&
+             data.managerId is string && data.managerId.size() >= 1 && data.managerId.size() <= 128 &&
+             data.managerName is string && data.managerName.size() >= 1 && data.managerName.size() <= 80 &&
+             data.mobile is string && data.mobile.size() >= 7 && data.mobile.size() <= 25 &&
+             data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 80 &&
+             data.active is bool;
+    }
+
+    function isValidManagerMembership(data, userId, memberUid) {
+      return data.adminUid is string && data.adminUid == userId &&
+             data.memberUid is string && data.memberUid == memberUid &&
+             data.managerId is string && data.managerId.size() >= 1 && data.managerId.size() <= 128 &&
+             data.managerName is string && data.managerName.size() >= 1 && data.managerName.size() <= 80 &&
+             isValidLoginToken(data.loginToken) &&
+             data.active is bool;
+    }
+
+    function isValidMonthlyPayrollMeta(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^\\d{4}-\\d{2}$') &&
+             data.locked is bool &&
+             data.notes is string && data.notes.size() <= 300;
+    }
+
+    function isValidPayrollEntry(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^\\d{4}-\\d{2}$') &&
+             data.employeeId is string && data.employeeId.size() >= 1 && data.employeeId.size() <= 128 &&
+             data.employeeCode is string && data.employeeCode.size() >= 1 && data.employeeCode.size() <= 20 &&
+             data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 80 &&
+             data.finalized is bool &&
+             data.frozenBasicSalaryPkr is number && data.frozenBasicSalaryPkr >= 0 &&
+             data.frozenCalendarDays is int && data.frozenCalendarDays >= 0 && data.frozenCalendarDays <= 31 &&
+             data.frozenFridays is int && data.frozenFridays >= 0 && data.frozenFridays <= 6 &&
+             data.frozenWorkingDays is int && data.frozenWorkingDays >= 0 && data.frozenWorkingDays <= 31 &&
+             data.frozenPresentDays is int && data.frozenPresentDays >= 0 && data.frozenPresentDays <= 31 &&
+             data.frozenAbsentDays is int && data.frozenAbsentDays >= 0 && data.frozenAbsentDays <= 31 &&
+             data.frozenPaidLeaves is int && data.frozenPaidLeaves >= 0 && data.frozenPaidLeaves <= 31 &&
+             data.frozenUnpaidLeaves is int && data.frozenUnpaidLeaves >= 0 && data.frozenUnpaidLeaves <= 31 &&
+             data.frozenDailySalary is number && data.frozenDailySalary >= 0 &&
+             data.frozenAttendanceDeductions is number && data.frozenAttendanceDeductions >= 0 &&
+             data.frozenNetSalary is number &&
+             data.otherAdjustmentsPkr is number &&
+             data.advancePaymentsPkr is number && data.advancePaymentsPkr >= 0 &&
+             data.salaryPaidPkr is number && data.salaryPaidPkr >= 0 &&
+             data.paymentStatus in ['PENDING', 'PARTIAL', 'PAID'] &&
+             data.lastPaymentDate is string && data.lastPaymentDate.size() <= 10;
+    }
+
+    function isValidPaymentTransaction(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.monthKey is string && data.monthKey.size() == 7 && data.monthKey.matches('^\\d{4}-\\d{2}$') &&
+             data.employeeId is string && data.employeeId.size() >= 1 && data.employeeId.size() <= 128 &&
+             data.employeeCode is string && data.employeeCode.size() >= 1 && data.employeeCode.size() <= 20 &&
+             data.employeeName is string && data.employeeName.size() >= 1 && data.employeeName.size() <= 80 &&
+             data.type in ['SALARY_PAYMENT', 'ADVANCE', 'EXTRA_PAYMENT', 'EXTRA_DEDUCTION'] &&
+             data.amountPkr is number && data.amountPkr > 0 && data.amountPkr <= 10000000 &&
+             data.dateDisplay is string && data.dateDisplay.size() == 10 &&
+             data.dateIso is string && data.dateIso.size() == 10 && data.dateIso.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+             data.note is string && data.note.size() <= 200;
+    }
+
+    function isValidCompanySettings(data, userId) {
+      return data.userId is string && data.userId == userId &&
+             data.companyName is string && data.companyName.size() >= 1 && data.companyName.size() <= 80 &&
+             data.nextEmployeeSeq is int && data.nextEmployeeSeq >= 1 && data.nextEmployeeSeq <= 1000000;
+    }
+
+    // Hashed Manager Login lookup (docId = SHA-256 of normalized mobile + password)
+    match /manager_logins/{loginToken} {
+      allow get: if isSignedIn() && isValidLoginToken(loginToken);
+      allow list: if isSignedIn() && resource.data.adminUid == request.auth.uid;
+      allow create: if isSignedIn() && isValidLoginToken(loginToken) &&
+                       incoming().keys().hasAll(['adminUid', 'managerId', 'managerName', 'mobile', 'companyName', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['adminUid', 'managerId', 'managerName', 'mobile', 'companyName', 'active', 'createdAt', 'updatedAt']) &&
+                       incoming().adminUid == request.auth.uid &&
+                       isValidManagerLogin(incoming()) &&
+                       isValidServerTimestamps(incoming(), true);
+      allow update: if isSignedIn() && isValidLoginToken(loginToken) &&
+                       existing().adminUid == request.auth.uid &&
+                       incoming().adminUid == existing().adminUid &&
+                       isValidManagerLogin(incoming()) &&
+                       isValidServerTimestamps(incoming(), false) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['managerName', 'mobile', 'companyName', 'active', 'updatedAt']);
+      allow delete: if isSignedIn() && isValidLoginToken(loginToken) && existing().adminUid == request.auth.uid;
+    }
+
+    match /users/{userId} {
+      match /managers/{managerId} {
+        allow get: if isOwner(userId) && isValidId(managerId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(managerId) &&
+                         incoming().keys().hasAll(['userId', 'name', 'mobile', 'loginToken', 'active', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'name', 'mobile', 'loginToken', 'active', 'createdAt', 'updatedAt']) &&
+                         isValidManagerAccount(incoming(), userId) &&
+                         isValidServerTimestamps(incoming(), true);
+        allow update: if isOwner(userId) && isValidId(managerId) &&
+                         isValidManagerAccount(incoming(), userId) &&
+                         isValidServerTimestamps(incoming(), false) &&
+                         incoming().userId == existing().userId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['name', 'mobile', 'loginToken', 'active', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(managerId);
+      }
+
+      match /manager_memberships/{memberUid} {
+        allow get: if isValidId(memberUid) && (isOwner(userId) || isOwner(memberUid));
+        allow list: if isOwner(userId);
+        allow create: if isSignedIn() && isValidId(memberUid) &&
+                         request.auth.uid == memberUid &&
+                         incoming().keys().hasAll(['adminUid', 'memberUid', 'managerId', 'managerName', 'loginToken', 'active', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['adminUid', 'memberUid', 'managerId', 'managerName', 'loginToken', 'active', 'createdAt', 'updatedAt']) &&
+                         isValidManagerMembership(incoming(), userId, memberUid) &&
+                         isValidServerTimestamps(incoming(), true) &&
+                         exists(/databases/$(database)/documents/manager_logins/$(incoming().loginToken)) &&
+                         get(/databases/$(database)/documents/manager_logins/$(incoming().loginToken)).data.adminUid == userId &&
+                         get(/databases/$(database)/documents/manager_logins/$(incoming().loginToken)).data.managerId == incoming().managerId &&
+                         get(/databases/$(database)/documents/manager_logins/$(incoming().loginToken)).data.active == true;
+        allow update: if isSignedIn() && isValidId(memberUid) &&
+                         (isOwner(userId) || request.auth.uid == memberUid) &&
+                         isValidManagerMembership(incoming(), userId, memberUid) &&
+                         isValidServerTimestamps(incoming(), false) &&
+                         incoming().adminUid == existing().adminUid &&
+                         incoming().memberUid == existing().memberUid &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['managerId', 'managerName', 'loginToken', 'active', 'updatedAt']) &&
+                         exists(/databases/$(database)/documents/manager_logins/$(incoming().loginToken)) &&
+                         get(/databases/$(database)/documents/manager_logins/$(incoming().loginToken)).data.adminUid == userId &&
+                         get(/databases/$(database)/documents/manager_logins/$(incoming().loginToken)).data.managerId == incoming().managerId &&
+                         get(/databases/$(database)/documents/manager_logins/$(incoming().loginToken)).data.active == true;
+        allow delete: if isOwner(userId) && isValidId(memberUid);
+      }
+
+      match /team_roster/{rosterId} {
+        allow get: if rosterId == 'current' && (isOwner(userId) || isActiveManager(userId));
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && rosterId == 'current' &&
+                         incoming().keys().hasAll(['userId', 'companyName', 'staff', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyName', 'staff', 'createdAt', 'updatedAt']) &&
+                         isValidTeamRoster(incoming(), userId) &&
+                         isValidServerTimestamps(incoming(), true);
+        allow update: if isOwner(userId) && rosterId == 'current' &&
+                         isValidTeamRoster(incoming(), userId) &&
+                         isValidServerTimestamps(incoming(), false) &&
+                         incoming().userId == existing().userId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['companyName', 'staff', 'updatedAt']);
+        allow delete: if isOwner(userId) && rosterId == 'current';
+      }
+
+      match /daily_attendance/{dateIso} {
+        allow get: if isValidId(dateIso) && (isOwner(userId) || isActiveManager(userId));
+        allow list: if isOwner(userId);
+        allow create: if isValidId(dateIso) && (isOwner(userId) || isActiveManager(userId)) &&
+                         incoming().keys().hasAll(['userId', 'dateIso', 'monthKey', 'marks', 'markedByRole', 'markedByName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'dateIso', 'monthKey', 'marks', 'markedByRole', 'markedByName', 'createdAt', 'updatedAt']) &&
+                         isValidDailyAttendanceDoc(incoming(), userId, dateIso) &&
+                         isValidServerTimestamps(incoming(), true);
+        allow update: if isValidId(dateIso) && (isOwner(userId) || isActiveManager(userId)) &&
+                         isValidDailyAttendanceDoc(incoming(), userId, dateIso) &&
+                         isValidServerTimestamps(incoming(), false) &&
+                         incoming().userId == existing().userId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['marks', 'markedByRole', 'markedByName', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(dateIso);
+      }
+
+      match /employees/{employeeId} {
+        allow get: if isOwner(userId) && isValidId(employeeId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(employeeId) &&
+                         incoming().keys().hasAll(['userId', 'employeeCode', 'name', 'mobile', 'basicSalaryPkr', 'joiningDate', 'active', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'employeeCode', 'name', 'mobile', 'basicSalaryPkr', 'joiningDate', 'active', 'createdAt', 'updatedAt']) &&
+                         isValidEmployee(incoming(), userId) &&
+                         isValidServerTimestamps(incoming(), true);
+        allow update: if isOwner(userId) && isValidId(employeeId) &&
+                         isValidEmployee(incoming(), userId) &&
+                         isValidServerTimestamps(incoming(), false) &&
+                         incoming().userId == existing().userId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['employeeCode', 'name', 'mobile', 'basicSalaryPkr', 'joiningDate', 'active', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(employeeId);
+      }
+
+      match /attendance/{recordId} {
+        allow get: if isValidId(recordId) && (isOwner(userId) || isActiveManager(userId));
+        allow list: if isOwner(userId);
+        allow create: if isValidId(recordId) && (isOwner(userId) || isActiveManager(userId)) &&
+                         incoming().keys().hasAll(['userId', 'employeeId', 'employeeCode', 'employeeName', 'dateIso', 'monthKey', 'status', 'note', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'employeeId', 'employeeCode', 'employeeName', 'dateIso', 'monthKey', 'status', 'note', 'createdAt', 'updatedAt']) &&
+                         isValidAttendanceRecord(incoming(), userId) &&
+                         isValidServerTimestamps(incoming(), true);
+        allow update: if isValidId(recordId) && (isOwner(userId) || isActiveManager(userId)) &&
+                         isValidAttendanceRecord(incoming(), userId) &&
+                         isValidServerTimestamps(incoming(), false) &&
+                         incoming().userId == existing().userId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['employeeName', 'employeeCode', 'status', 'note', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(recordId);
+      }
+
+      match /monthly_payrolls/{monthKey} {
+        allow get: if isValidId(monthKey) && (isOwner(userId) || isActiveManager(userId));
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(monthKey) &&
+                         incoming().keys().hasAll(['userId', 'monthKey', 'locked', 'notes', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'monthKey', 'locked', 'notes', 'createdAt', 'updatedAt']) &&
+                         isValidMonthlyPayrollMeta(incoming(), userId) &&
+                         isValidServerTimestamps(incoming(), true);
+        allow update: if isOwner(userId) && isValidId(monthKey) &&
+                         isValidMonthlyPayrollMeta(incoming(), userId) &&
+                         isValidServerTimestamps(incoming(), false) &&
+                         incoming().userId == existing().userId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['locked', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(monthKey);
+      }
+
+      match /payroll_entries/{entryId} {
+        allow get: if isOwner(userId) && isValidId(entryId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(entryId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'monthKey', 'employeeId', 'employeeCode', 'employeeName', 'finalized',
+                           'frozenBasicSalaryPkr', 'frozenCalendarDays', 'frozenFridays', 'frozenWorkingDays',
+                           'frozenPresentDays', 'frozenAbsentDays', 'frozenPaidLeaves', 'frozenUnpaidLeaves',
+                           'frozenDailySalary', 'frozenAttendanceDeductions', 'frozenNetSalary',
+                           'otherAdjustmentsPkr', 'advancePaymentsPkr', 'salaryPaidPkr', 'paymentStatus',
+                           'lastPaymentDate', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'monthKey', 'employeeId', 'employeeCode', 'employeeName', 'finalized',
+                           'frozenBasicSalaryPkr', 'frozenCalendarDays', 'frozenFridays', 'frozenWorkingDays',
+                           'frozenPresentDays', 'frozenAbsentDays', 'frozenPaidLeaves', 'frozenUnpaidLeaves',
+                           'frozenDailySalary', 'frozenAttendanceDeductions', 'frozenNetSalary',
+                           'otherAdjustmentsPkr', 'advancePaymentsPkr', 'salaryPaidPkr', 'paymentStatus',
+                           'lastPaymentDate', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidPayrollEntry(incoming(), userId) &&
+                         isValidServerTimestamps(incoming(), true);
+        allow update: if isOwner(userId) && isValidId(entryId) &&
+                         isValidPayrollEntry(incoming(), userId) &&
+                         isValidServerTimestamps(incoming(), false) &&
+                         incoming().userId == existing().userId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'employeeCode', 'employeeName', 'finalized',
+                           'frozenBasicSalaryPkr', 'frozenCalendarDays', 'frozenFridays', 'frozenWorkingDays',
+                           'frozenPresentDays', 'frozenAbsentDays', 'frozenPaidLeaves', 'frozenUnpaidLeaves',
+                           'frozenDailySalary', 'frozenAttendanceDeductions', 'frozenNetSalary',
+                           'otherAdjustmentsPkr', 'advancePaymentsPkr', 'salaryPaidPkr', 'paymentStatus',
+                           'lastPaymentDate', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(entryId);
+      }
+
+      match /payment_transactions/{txId} {
+        allow get: if isOwner(userId) && isValidId(txId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(txId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'monthKey', 'employeeId', 'employeeCode', 'employeeName',
+                           'type', 'amountPkr', 'dateDisplay', 'dateIso', 'note', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'monthKey', 'employeeId', 'employeeCode', 'employeeName',
+                           'type', 'amountPkr', 'dateDisplay', 'dateIso', 'note', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidPaymentTransaction(incoming(), userId) &&
+                         isValidServerTimestamps(incoming(), true);
+        allow update: if isOwner(userId) && isValidId(txId) &&
+                         isValidPaymentTransaction(incoming(), userId) &&
+                         isValidServerTimestamps(incoming(), false) &&
+                         incoming().userId == existing().userId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'type', 'amountPkr', 'dateDisplay', 'dateIso', 'note', 'updatedAt'
+                         ]);
+        allow delete: if isOwner(userId) && isValidId(txId);
+      }
+
+      match /settings/{settingId} {
+        allow get: if isOwner(userId) && isValidId(settingId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(settingId) &&
+                         incoming().keys().hasAll(['userId', 'companyName', 'nextEmployeeSeq', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['userId', 'companyName', 'nextEmployeeSeq', 'createdAt', 'updatedAt']) &&
+                         isValidCompanySettings(incoming(), userId) &&
+                         isValidServerTimestamps(incoming(), true);
+        allow update: if isOwner(userId) && isValidId(settingId) &&
+                         isValidCompanySettings(incoming(), userId) &&
+                         isValidServerTimestamps(incoming(), false) &&
+                         incoming().userId == existing().userId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['companyName', 'nextEmployeeSeq', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(settingId);
+      }
+    }
+  }
+}

@@ -1,0 +1,262 @@
+{
+  "entities": {
+    "Employee": {
+      "title": "Employee",
+      "description": "Staff member record for MashaAllah Traders.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Admin Firebase UID." },
+        "employeeCode": { "type": "string", "description": "Auto-generated employee code such as MT-001." },
+        "name": { "type": "string", "description": "Full name of the employee." },
+        "mobile": { "type": "string", "description": "Optional mobile number in Pakistan format." },
+        "basicSalaryPkr": { "type": "number", "description": "Monthly basic salary in Pakistani Rupees (PKR)." },
+        "joiningDate": { "type": "string", "description": "Joining date formatted as DD-MM-YYYY." },
+        "active": { "type": "boolean", "description": "Whether the employee is currently active." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "employeeCode", "name", "mobile", "basicSalaryPkr", "joiningDate", "active", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Daily attendance mark for an employee on a non-Friday date. Document ID is yyyy-MM-dd_employeeId.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Admin Firebase UID." },
+        "employeeId": { "type": "string", "description": "Employee document ID." },
+        "employeeCode": { "type": "string", "description": "Employee code snapshot." },
+        "employeeName": { "type": "string", "description": "Employee name snapshot." },
+        "dateIso": { "type": "string", "description": "Date in YYYY-MM-DD format." },
+        "monthKey": { "type": "string", "description": "Month key in YYYY-MM format." },
+        "status": {
+          "type": "string",
+          "enum": ["PRESENT", "ABSENT", "PAID_LEAVE", "UNPAID_LEAVE"],
+          "description": "Attendance status for the working day."
+        },
+        "note": { "type": "string", "description": "Optional attendance note." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "employeeId", "employeeCode", "employeeName", "dateIso", "monthKey", "status", "note", "createdAt", "updatedAt"]
+    },
+    "DailyAttendanceDoc": {
+      "title": "DailyAttendanceDoc",
+      "description": "Per-date attendance snapshot shared between Admin and authorized Managers. Document ID is yyyy-MM-dd.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Admin Firebase UID." },
+        "dateIso": { "type": "string", "description": "Date in YYYY-MM-DD format." },
+        "monthKey": { "type": "string", "description": "Month key in YYYY-MM format." },
+        "marks": { "type": "array", "description": "List of staff attendance marks for this date." },
+        "markedByRole": { "type": "string", "enum": ["ADMIN", "MANAGER"], "description": "Role that last saved attendance." },
+        "markedByName": { "type": "string", "description": "Display name of the Admin or Manager." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "dateIso", "monthKey", "marks", "markedByRole", "markedByName", "createdAt", "updatedAt"]
+    },
+    "TeamRoster": {
+      "title": "TeamRoster",
+      "description": "Non-salary staff roster snapshot readable by authorized Managers.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Admin Firebase UID." },
+        "companyName": { "type": "string", "description": "Business display name." },
+        "staff": { "type": "array", "description": "Staff roster items containing id, employeeCode, name, joiningDate, active." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "companyName", "staff", "createdAt", "updatedAt"]
+    },
+    "ManagerAccount": {
+      "title": "ManagerAccount",
+      "description": "Manager account configured by the Admin with mobile number and password hash token.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Admin Firebase UID." },
+        "name": { "type": "string", "description": "Manager full name." },
+        "mobile": { "type": "string", "description": "Normalized mobile number used for Manager login." },
+        "loginToken": { "type": "string", "description": "SHA-256 token derived from normalized mobile and password." },
+        "active": { "type": "boolean", "description": "Whether this Manager account is active." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "name", "mobile", "loginToken", "active", "createdAt", "updatedAt"]
+    },
+    "ManagerLoginLookup": {
+      "title": "ManagerLoginLookup",
+      "description": "Keyed by 64-hex SHA-256 loginToken for verifying Manager credentials without storing plaintext passwords.",
+      "type": "object",
+      "properties": {
+        "adminUid": { "type": "string", "description": "Owner Admin Firebase UID." },
+        "managerId": { "type": "string", "description": "Manager document ID under the Admin." },
+        "managerName": { "type": "string", "description": "Manager display name." },
+        "mobile": { "type": "string", "description": "Normalized mobile number." },
+        "companyName": { "type": "string", "description": "Business name." },
+        "active": { "type": "boolean", "description": "Whether this Manager login is active." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["adminUid", "managerId", "managerName", "mobile", "companyName", "active", "createdAt", "updatedAt"]
+    },
+    "ManagerMembership": {
+      "title": "ManagerMembership",
+      "description": "Verified Manager membership binding a signed-in Firebase user UID to an Admin's organization.",
+      "type": "object",
+      "properties": {
+        "adminUid": { "type": "string", "description": "Owner Admin Firebase UID." },
+        "memberUid": { "type": "string", "description": "Manager's Firebase Auth UID." },
+        "managerId": { "type": "string", "description": "Manager account document ID." },
+        "managerName": { "type": "string", "description": "Manager display name." },
+        "loginToken": { "type": "string", "description": "Active SHA-256 loginToken verified against manager_logins." },
+        "active": { "type": "boolean", "description": "Whether this membership is active." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["adminUid", "memberUid", "managerId", "managerName", "loginToken", "active", "createdAt", "updatedAt"]
+    },
+    "MonthlyPayrollMeta": {
+      "title": "MonthlyPayrollMeta",
+      "description": "Lock and finalization status for a payroll month (YYYY-MM).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Admin Firebase UID." },
+        "monthKey": { "type": "string", "description": "Month key in YYYY-MM format." },
+        "locked": { "type": "boolean", "description": "True when the payroll month is finalized and locked." },
+        "notes": { "type": "string", "description": "Admin notes for this payroll month." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "monthKey", "locked", "notes", "createdAt", "updatedAt"]
+    },
+    "PayrollEntry": {
+      "title": "PayrollEntry",
+      "description": "Per-employee monthly payroll state and frozen snapshot when finalized. Document ID is yyyy-MM_employeeId.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Admin Firebase UID." },
+        "monthKey": { "type": "string", "description": "Month key in YYYY-MM format." },
+        "employeeId": { "type": "string", "description": "Employee document ID." },
+        "employeeCode": { "type": "string", "description": "Employee code snapshot." },
+        "employeeName": { "type": "string", "description": "Employee name snapshot." },
+        "finalized": { "type": "boolean", "description": "True if this entry holds a finalized frozen payroll snapshot." },
+        "frozenBasicSalaryPkr": { "type": "number", "description": "Frozen monthly basic salary when finalized." },
+        "frozenCalendarDays": { "type": "integer", "description": "Frozen calendar days in month." },
+        "frozenFridays": { "type": "integer", "description": "Frozen Friday count in month." },
+        "frozenWorkingDays": { "type": "integer", "description": "Frozen working days in month." },
+        "frozenPresentDays": { "type": "integer", "description": "Frozen present days." },
+        "frozenAbsentDays": { "type": "integer", "description": "Frozen absent days." },
+        "frozenPaidLeaves": { "type": "integer", "description": "Frozen paid leaves." },
+        "frozenUnpaidLeaves": { "type": "integer", "description": "Frozen unpaid leaves." },
+        "frozenDailySalary": { "type": "number", "description": "Frozen daily salary rate." },
+        "frozenAttendanceDeductions": { "type": "number", "description": "Frozen attendance deductions." },
+        "frozenNetSalary": { "type": "number", "description": "Frozen net salary payable." },
+        "otherAdjustmentsPkr": { "type": "number", "description": "Net extra payments minus extra deductions." },
+        "advancePaymentsPkr": { "type": "number", "description": "Total advance payments for the month." },
+        "salaryPaidPkr": { "type": "number", "description": "Total salary paid for the month." },
+        "paymentStatus": {
+          "type": "string",
+          "enum": ["PENDING", "PARTIAL", "PAID"],
+          "description": "Payment completion status."
+        },
+        "lastPaymentDate": { "type": "string", "description": "Last payment date in DD-MM-YYYY format or empty." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "userId", "monthKey", "employeeId", "employeeCode", "employeeName", "finalized",
+        "frozenBasicSalaryPkr", "frozenCalendarDays", "frozenFridays", "frozenWorkingDays",
+        "frozenPresentDays", "frozenAbsentDays", "frozenPaidLeaves", "frozenUnpaidLeaves",
+        "frozenDailySalary", "frozenAttendanceDeductions", "frozenNetSalary",
+        "otherAdjustmentsPkr", "advancePaymentsPkr", "salaryPaidPkr", "paymentStatus",
+        "lastPaymentDate", "createdAt", "updatedAt"
+      ]
+    },
+    "PaymentTransaction": {
+      "title": "PaymentTransaction",
+      "description": "Individual salary payment, advance, bonus, or deduction ledger entry.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Admin Firebase UID." },
+        "monthKey": { "type": "string", "description": "Month key in YYYY-MM format." },
+        "employeeId": { "type": "string", "description": "Employee document ID." },
+        "employeeCode": { "type": "string", "description": "Employee code snapshot." },
+        "employeeName": { "type": "string", "description": "Employee name snapshot." },
+        "type": {
+          "type": "string",
+          "enum": ["SALARY_PAYMENT", "ADVANCE", "EXTRA_PAYMENT", "EXTRA_DEDUCTION"],
+          "description": "Transaction type."
+        },
+        "amountPkr": { "type": "number", "description": "Positive PKR amount." },
+        "dateDisplay": { "type": "string", "description": "Date in DD-MM-YYYY format." },
+        "dateIso": { "type": "string", "description": "Date in YYYY-MM-DD format." },
+        "note": { "type": "string", "description": "Optional note." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "userId", "monthKey", "employeeId", "employeeCode", "employeeName",
+        "type", "amountPkr", "dateDisplay", "dateIso", "note", "createdAt", "updatedAt"
+      ]
+    },
+    "CompanySettings": {
+      "title": "CompanySettings",
+      "description": "Company configuration and auto-increment counter.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Admin Firebase UID." },
+        "companyName": { "type": "string", "description": "Business name." },
+        "nextEmployeeSeq": { "type": "integer", "description": "Next sequential number for employee code generation." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "companyName", "nextEmployeeSeq", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/manager_logins/{loginToken}": {
+      "schema": { "$ref": "#/entities/ManagerLoginLookup" },
+      "description": "Hashed login lookup tokens created by Admin for Manager mobile+password authentication."
+    },
+    "/users/{userId}/managers/{managerId}": {
+      "schema": { "$ref": "#/entities/ManagerAccount" },
+      "description": "Manager accounts managed by the Admin."
+    },
+    "/users/{userId}/manager_memberships/{memberUid}": {
+      "schema": { "$ref": "#/entities/ManagerMembership" },
+      "description": "Active Manager device/account bindings verified against manager_logins."
+    },
+    "/users/{userId}/team_roster/{rosterId}": {
+      "schema": { "$ref": "#/entities/TeamRoster" },
+      "description": "Non-salary staff roster snapshot ('current') shared with active Managers."
+    },
+    "/users/{userId}/daily_attendance/{dateIso}": {
+      "schema": { "$ref": "#/entities/DailyAttendanceDoc" },
+      "description": "Per-day attendance snapshot shared between Admin and active Managers."
+    },
+    "/users/{userId}/employees/{employeeId}": {
+      "schema": { "$ref": "#/entities/Employee" },
+      "description": "Employees managed by the authenticated Admin."
+    },
+    "/users/{userId}/attendance/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Daily attendance records keyed by yyyy-MM-dd_employeeId."
+    },
+    "/users/{userId}/monthly_payrolls/{monthKey}": {
+      "schema": { "$ref": "#/entities/MonthlyPayrollMeta" },
+      "description": "Monthly payroll lock/finalization status."
+    },
+    "/users/{userId}/payroll_entries/{entryId}": {
+      "schema": { "$ref": "#/entities/PayrollEntry" },
+      "description": "Monthly payroll calculations, payments, and frozen snapshots keyed by yyyy-MM_employeeId."
+    },
+    "/users/{userId}/payment_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/PaymentTransaction" },
+      "description": "Salary, advance, extra payment, and extra deduction transactions."
+    },
+    "/users/{userId}/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/CompanySettings" },
+      "description": "Company configuration for MashaAllah Traders."
+    }
+  }
+}

@@ -1,0 +1,672 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Assessment
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.EventAvailable
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.ManageAccounts
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Payments
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.credentials.CredentialManager
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.auth.AppSession
+import com.example.auth.SessionStore
+import com.example.auth.UserRole
+import com.example.auth.signOutAdmin
+import com.example.data.AttendanceRepository
+import com.example.ui.AppDataSnapshot
+import com.example.ui.AppViewModel
+import com.example.ui.UiState
+import com.example.ui.screens.AttendanceHistoryScreen
+import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.DailyAttendanceScreen
+import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.EmployeesScreen
+import com.example.ui.screens.ManagersScreen
+import com.example.ui.screens.MonthlyReportsScreen
+import com.example.ui.screens.SalaryManagementScreen
+import com.example.ui.screens.SettingsScreen
+import com.example.ui.theme.MashaAllahTradersTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
+
+object AppRoutes {
+    const val ROUTE_DASHBOARD = "dashboard"
+    const val ROUTE_EMPLOYEES = "employees"
+    const val ROUTE_DAILY_ATTENDANCE = "daily_attendance"
+    const val ROUTE_ATTENDANCE_HISTORY = "attendance_history"
+    const val ROUTE_SALARY_MANAGEMENT = "salary_management"
+    const val ROUTE_MONTHLY_REPORTS = "monthly_reports"
+    const val ROUTE_MANAGERS = "managers"
+    const val ROUTE_SETTINGS = "settings"
+}
+
+private data class NavDestination(
+    val route: String,
+    val title: String,
+    val shortTitle: String,
+    val icon: ImageVector,
+    val showInBottomBar: Boolean
+)
+
+private val adminDestinations = listOf(
+    NavDestination(AppRoutes.ROUTE_DASHBOARD, "Dashboard", "Home", Icons.Filled.Dashboard, true),
+    NavDestination(AppRoutes.ROUTE_EMPLOYEES, "Employees", "Staff", Icons.Filled.Groups, true),
+    NavDestination(AppRoutes.ROUTE_DAILY_ATTENDANCE, "Daily Attendance", "Attend", Icons.Filled.EventAvailable, true),
+    NavDestination(AppRoutes.ROUTE_ATTENDANCE_HISTORY, "Attendance History", "History", Icons.Filled.History, false),
+    NavDestination(AppRoutes.ROUTE_SALARY_MANAGEMENT, "Salary Management", "Salary", Icons.Filled.Payments, true),
+    NavDestination(AppRoutes.ROUTE_MONTHLY_REPORTS, "Monthly Reports", "Reports", Icons.Filled.Assessment, true),
+    NavDestination(AppRoutes.ROUTE_MANAGERS, "Manage Managers", "Managers", Icons.Filled.ManageAccounts, false),
+    NavDestination(AppRoutes.ROUTE_SETTINGS, "Settings", "Settings", Icons.Filled.Settings, false)
+)
+
+private val managerDestinations = listOf(
+    NavDestination(AppRoutes.ROUTE_DASHBOARD, "Dashboard", "Home", Icons.Filled.Dashboard, true),
+    NavDestination(AppRoutes.ROUTE_DAILY_ATTENDANCE, "Daily Attendance", "Attend", Icons.Filled.EventAvailable, true),
+    NavDestination(AppRoutes.ROUTE_ATTENDANCE_HISTORY, "Attendance History", "History", Icons.Filled.History, true),
+    NavDestination(AppRoutes.ROUTE_MONTHLY_REPORTS, "Attendance Reports", "Reports", Icons.Filled.Assessment, true)
+)
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            MashaAllahTradersTheme {
+                AppRoot()
+            }
+        }
+    }
+}
+
+@Composable
+fun AppRoot() {
+    val context = LocalContext.current
+    val sessionStore = remember(context) { SessionStore(context) }
+    val authRepository = remember(context) { AttendanceRepository(context) }
+
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var activeSession by remember {
+        mutableStateOf(currentUser?.uid?.let { sessionStore.loadSessionForUid(it) })
+    }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            val u = auth.currentUser
+            currentUser = u
+            activeSession = u?.uid?.let { sessionStore.loadSessionForUid(it) }
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    val user = currentUser
+    val session = activeSession
+    if (user == null || session == null) {
+        AuthScreen(
+            sessionStore = sessionStore,
+            repository = authRepository,
+            onSessionAuthenticated = { newSession ->
+                activeSession = newSession
+                currentUser = Firebase.auth.currentUser
+            }
+        )
+    } else {
+        key(user.uid, session.role, session.adminUid, session.managerId, session.loginToken) {
+            AuthenticatedAppShell(
+                session = session,
+                sessionStore = sessionStore
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AuthenticatedAppShell(
+    session: AppSession,
+    sessionStore: SessionStore
+) {
+    val context = LocalContext.current
+    val credentialManager = remember(context) { CredentialManager.create(context) }
+    val scope = rememberCoroutineScope()
+    val isAdmin = session.role == UserRole.ADMIN
+    val destinations = remember(isAdmin) { if (isAdmin) adminDestinations else managerDestinations }
+
+    val vmKey = "${session.authUid}_${session.role.name}_${session.adminUid}_${session.managerId}"
+    val viewModel: AppViewModel = viewModel(
+        key = vmKey,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                AppViewModel(AttendanceRepository(db), session)
+            }
+        }
+    )
+
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(viewModel) {
+        viewModel.events.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route ?: AppRoutes.ROUTE_DASHBOARD
+    val currentDest = destinations.firstOrNull { it.route == currentRoute } ?: destinations.first()
+
+    fun navigateTo(route: String) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    fun performSignOut() {
+        signOutAdmin(
+            credentialManager = credentialManager,
+            scope = scope,
+            onBeforeSignOut = { sessionStore.clearSession() }
+        )
+    }
+
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+
+        val mainScaffold: @Composable () -> Unit = {
+            Scaffold(
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                topBar = {
+                    TopAppBar(
+                        title = {
+                            Column {
+                                Text(
+                                    text = currentDest.title,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (isAdmin) {
+                                        "MashaAllah Traders · Admin"
+                                    } else {
+                                        "MashaAllah Traders · Manager (${session.managerName})"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        },
+                        navigationIcon = {
+                            if (!useRail) {
+                                IconButton(
+                                    onClick = { scope.launch { drawerState.open() } },
+                                    modifier = Modifier.testTag("open_menu_button")
+                                ) {
+                                    Icon(Icons.Filled.Menu, contentDescription = "Open main menu")
+                                }
+                            }
+                        },
+                        actions = {
+                            if (isAdmin) {
+                                if (!useRail && currentRoute != AppRoutes.ROUTE_SETTINGS) {
+                                    IconButton(
+                                        onClick = { navigateTo(AppRoutes.ROUTE_SETTINGS) },
+                                        modifier = Modifier.testTag("topbar_settings_button")
+                                    ) {
+                                        Icon(Icons.Filled.Settings, contentDescription = "Settings")
+                                    }
+                                }
+                            } else {
+                                IconButton(
+                                    onClick = { performSignOut() },
+                                    modifier = Modifier.testTag("topbar_manager_logout_button")
+                                ) {
+                                    Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Sign Out")
+                                }
+                            }
+                        },
+                        colors = TopAppBarDefaults.topAppBarColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        )
+                    )
+                },
+                bottomBar = {
+                    if (!useRail) {
+                        NavigationBar(windowInsets = WindowInsets.navigationBars) {
+                            destinations.filter { it.showInBottomBar }.forEach { dest ->
+                                NavigationBarItem(
+                                    selected = currentRoute == dest.route,
+                                    onClick = { navigateTo(dest.route) },
+                                    icon = { Icon(dest.icon, contentDescription = dest.title) },
+                                    label = {
+                                        Text(
+                                            text = dest.shortTitle,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                    }
+                },
+                containerColor = MaterialTheme.colorScheme.background
+            ) { innerPadding ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding)
+                ) {
+                    if (useRail) {
+                        NavigationRail(
+                            modifier = Modifier.fillMaxHeight()
+                        ) {
+                            destinations.forEach { dest ->
+                                NavigationRailItem(
+                                    selected = currentRoute == dest.route,
+                                    onClick = { navigateTo(dest.route) },
+                                    icon = { Icon(dest.icon, contentDescription = dest.title) },
+                                    label = { Text(dest.shortTitle, maxLines = 1) }
+                                )
+                            }
+                            if (!isAdmin) {
+                                Spacer(modifier = Modifier.weight(1f))
+                                NavigationRailItem(
+                                    selected = false,
+                                    onClick = { performSignOut() },
+                                    icon = { Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = "Sign Out") },
+                                    label = { Text("Logout", maxLines = 1) }
+                                )
+                            }
+                        }
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.TopCenter
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .widthIn(max = 920.dp)
+                                .fillMaxSize()
+                        ) {
+                            when (val state = uiState) {
+                                is UiState.Loading -> {
+                                    Column(
+                                        modifier = Modifier.fillMaxSize(),
+                                        verticalArrangement = Arrangement.Center,
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        CircularProgressIndicator()
+                                        Spacer(modifier = Modifier.height(12.dp))
+                                        Text("Syncing MashaAllah Traders ledger...")
+                                    }
+                                }
+
+                                is UiState.Error -> {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(24.dp),
+                                        verticalArrangement = Arrangement.Center,
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Text(
+                                            text = if (isAdmin) "Sync Error" else "Access Unavailable",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = MaterialTheme.colorScheme.error,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        Text(
+                                            text = state.message,
+                                            style = MaterialTheme.typography.bodyMedium
+                                        )
+                                        Spacer(modifier = Modifier.height(16.dp))
+                                        Button(onClick = { performSignOut() }) {
+                                            Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text("Sign Out")
+                                        }
+                                    }
+                                }
+
+                                is UiState.Success<AppDataSnapshot> -> {
+                                    val snapshot = state.data
+                                    NavHost(
+                                        navController = navController,
+                                        startDestination = AppRoutes.ROUTE_DASHBOARD,
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        composable(AppRoutes.ROUTE_DASHBOARD) {
+                                            DashboardScreen(
+                                                snapshot = snapshot,
+                                                onNavigateDailyAttendance = { navigateTo(AppRoutes.ROUTE_DAILY_ATTENDANCE) },
+                                                onNavigateAttendanceHistory = { navigateTo(AppRoutes.ROUTE_ATTENDANCE_HISTORY) },
+                                                onNavigateEmployees = { navigateTo(AppRoutes.ROUTE_EMPLOYEES) },
+                                                onNavigateSalary = { navigateTo(AppRoutes.ROUTE_SALARY_MANAGEMENT) },
+                                                onNavigateReports = { navigateTo(AppRoutes.ROUTE_MONTHLY_REPORTS) },
+                                                onNavigateManagers = { navigateTo(AppRoutes.ROUTE_MANAGERS) }
+                                            )
+                                        }
+
+                                        composable(AppRoutes.ROUTE_DAILY_ATTENDANCE) {
+                                            DailyAttendanceScreen(
+                                                selectedDateIso = snapshot.selectedDateIso,
+                                                employees = snapshot.employees,
+                                                monthAttendance = snapshot.monthAttendance,
+                                                isMonthLocked = snapshot.monthLocked,
+                                                isBusy = isBusy,
+                                                showSalaryDetails = isAdmin,
+                                                onSelectDateIso = viewModel::selectDateIso,
+                                                onSaveAttendance = { dateIso, marks ->
+                                                    viewModel.saveDailyAttendance(dateIso, marks, snapshot.monthAttendance)
+                                                },
+                                                onNavigateEmployees = {
+                                                    if (isAdmin) navigateTo(AppRoutes.ROUTE_EMPLOYEES)
+                                                }
+                                            )
+                                        }
+
+                                        composable(AppRoutes.ROUTE_ATTENDANCE_HISTORY) {
+                                            AttendanceHistoryScreen(
+                                                monthInfo = snapshot.monthInfo,
+                                                isMonthLocked = snapshot.monthLocked,
+                                                selectedDateIso = snapshot.selectedDateIso,
+                                                employees = snapshot.employees,
+                                                monthAttendance = snapshot.monthAttendance,
+                                                summaries = snapshot.payrollSummaries,
+                                                onPreviousMonth = { viewModel.shiftMonth(-1) },
+                                                onNextMonth = { viewModel.shiftMonth(1) },
+                                                onSelectDateIso = viewModel::selectDateIso,
+                                                onEditDateInDailyRegister = { dateIso ->
+                                                    viewModel.selectDateIso(dateIso)
+                                                    navigateTo(AppRoutes.ROUTE_DAILY_ATTENDANCE)
+                                                }
+                                            )
+                                        }
+
+                                        composable(AppRoutes.ROUTE_MONTHLY_REPORTS) {
+                                            MonthlyReportsScreen(
+                                                companyName = snapshot.companyName,
+                                                monthInfo = snapshot.monthInfo,
+                                                isMonthLocked = snapshot.monthLocked,
+                                                selectedDateIso = snapshot.selectedDateIso,
+                                                employees = snapshot.employees,
+                                                monthAttendance = snapshot.monthAttendance,
+                                                summaries = snapshot.payrollSummaries,
+                                                isManagerMode = !isAdmin,
+                                                onPreviousMonth = { viewModel.shiftMonth(-1) },
+                                                onNextMonth = { viewModel.shiftMonth(1) },
+                                                onMessage = viewModel::notifyMessage
+                                            )
+                                        }
+
+                                        if (isAdmin) {
+                                            composable(AppRoutes.ROUTE_EMPLOYEES) {
+                                                EmployeesScreen(
+                                                    employees = snapshot.employees,
+                                                    isBusy = isBusy,
+                                                    onAddEmployee = { name, mobile, salary, joining, onDone ->
+                                                        viewModel.addEmployee(name, mobile, salary, joining, snapshot.employees, onDone)
+                                                    },
+                                                    onUpdateEmployee = { id, name, mobile, salary, joining, active, onDone ->
+                                                        viewModel.updateEmployee(id, name, mobile, salary, joining, active, onDone)
+                                                    },
+                                                    onToggleActive = { emp -> viewModel.toggleEmployeeActive(emp) }
+                                                )
+                                            }
+
+                                            composable(AppRoutes.ROUTE_SALARY_MANAGEMENT) {
+                                                SalaryManagementScreen(
+                                                    monthInfo = snapshot.monthInfo,
+                                                    isMonthLocked = snapshot.monthLocked,
+                                                    summaries = snapshot.payrollSummaries,
+                                                    payrollEntries = snapshot.payrollEntries,
+                                                    transactions = snapshot.monthTransactions,
+                                                    isBusy = isBusy,
+                                                    onPreviousMonth = { viewModel.shiftMonth(-1) },
+                                                    onNextMonth = { viewModel.shiftMonth(1) },
+                                                    onRecordTransaction = { summary, type, amount, dateDisplay, note, entry, onDone ->
+                                                        viewModel.recordPaymentTransaction(
+                                                            summary, type, amount, dateDisplay, note, entry, onDone
+                                                        )
+                                                    },
+                                                    onMarkStatus = { summary, status, entry ->
+                                                        viewModel.markPaymentStatus(summary, status, entry)
+                                                    },
+                                                    onFinalizeMonth = {
+                                                        viewModel.finalizeAndLockMonth(
+                                                            snapshot.selectedMonthKey,
+                                                            snapshot.payrollSummaries,
+                                                            snapshot.payrollEntries
+                                                        )
+                                                    },
+                                                    onUnlockMonth = {
+                                                        viewModel.unlockMonth(snapshot.selectedMonthKey, snapshot.payrollEntries)
+                                                    }
+                                                )
+                                            }
+
+                                            composable(AppRoutes.ROUTE_MANAGERS) {
+                                                ManagersScreen(
+                                                    companyName = snapshot.companyName,
+                                                    managers = snapshot.managers,
+                                                    isBusy = isBusy,
+                                                    onAddManager = { name, mobile, password, onDone ->
+                                                        viewModel.addManager(
+                                                            name = name,
+                                                            mobile = mobile,
+                                                            password = password,
+                                                            companyName = snapshot.companyName,
+                                                            existingManagers = snapshot.managers,
+                                                            onSuccess = onDone
+                                                        )
+                                                    },
+                                                    onUpdatePassword = { mgr, newPass, onDone ->
+                                                        viewModel.updateManagerPassword(
+                                                            manager = mgr,
+                                                            newPassword = newPass,
+                                                            companyName = snapshot.companyName,
+                                                            onSuccess = onDone
+                                                        )
+                                                    },
+                                                    onToggleActive = { mgr ->
+                                                        viewModel.toggleManagerActive(mgr, snapshot.companyName)
+                                                    },
+                                                    onDeleteManager = { mgr ->
+                                                        viewModel.deleteManager(mgr)
+                                                    }
+                                                )
+                                            }
+
+                                            composable(AppRoutes.ROUTE_SETTINGS) {
+                                                SettingsScreen(
+                                                    companyName = snapshot.companyName,
+                                                    monthInfo = snapshot.monthInfo,
+                                                    summaries = snapshot.payrollSummaries,
+                                                    managersCount = snapshot.managers.size,
+                                                    isBusy = isBusy,
+                                                    onOpenManagers = { navigateTo(AppRoutes.ROUTE_MANAGERS) },
+                                                    onUpdateCompanyName = viewModel::updateCompanyName,
+                                                    onRequestExportJson = viewModel::exportBackupJson,
+                                                    onRestoreBackupJson = viewModel::restoreBackupJson,
+                                                    onBeforeSignOut = { sessionStore.clearSession() },
+                                                    onMessage = viewModel::notifyMessage
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (useRail) {
+            mainScaffold()
+        } else {
+            ModalNavigationDrawer(
+                drawerState = drawerState,
+                drawerContent = {
+                    ModalDrawerSheet(modifier = Modifier.width(290.dp)) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .padding(horizontal = 20.dp, vertical = 16.dp)
+                        ) {
+                            Text(
+                                text = "MashaAllah Traders",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = if (isAdmin) {
+                                    "Admin Portal · Full Access"
+                                } else {
+                                    "Manager: ${session.managerName} (${session.managerMobile})"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        HorizontalDivider(modifier = Modifier.padding(bottom = 8.dp))
+                        destinations.forEach { dest ->
+                            NavigationDrawerItem(
+                                label = { Text(dest.title) },
+                                selected = currentRoute == dest.route,
+                                icon = { Icon(dest.icon, contentDescription = null) },
+                                onClick = {
+                                    scope.launch { drawerState.close() }
+                                    navigateTo(dest.route)
+                                },
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (!isAdmin) {
+                            Spacer(modifier = Modifier.weight(1f))
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch { drawerState.close() }
+                                    performSignOut()
+                                },
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                                    .testTag("drawer_manager_logout_button")
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Sign Out")
+                            }
+                        }
+                    }
+                }
+            ) {
+                mainScaffold()
+            }
+        }
+    }
+}
