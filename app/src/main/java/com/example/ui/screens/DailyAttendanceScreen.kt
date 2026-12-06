@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -18,8 +20,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.Notes
 import androidx.compose.material.icons.filled.CalendarToday
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Lock
@@ -27,6 +31,7 @@ import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Weekend
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -40,6 +45,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -113,13 +119,30 @@ fun DailyAttendanceScreen(
     val canCloseThisDay = !isMonthLocked && !isDayClosed && !isFutureDate && (isAdmin || selectedDateIso == todayIso)
 
     val draftStatuses = remember { mutableStateMapOf<String, AttendanceStatus>() }
+    val draftNotes = remember { mutableStateMapOf<String, String>() }
+    val expandedRemarkIds = remember { mutableStateMapOf<String, Boolean>() }
     var showDatePicker by remember { mutableStateOf(false) }
     var showCloseDayDialog by remember { mutableStateOf(false) }
 
+    val quickRemarkOptions = remember {
+        listOf(
+            "On Leave - Sick",
+            "Family Emergency",
+            "Personal Work",
+            "Out of City",
+            "Approved Leave",
+            "Without Notice"
+        )
+    }
+
     LaunchedEffect(selectedDateIso, activeEmployees, savedForDate) {
         draftStatuses.clear()
+        draftNotes.clear()
+        expandedRemarkIds.clear()
         for (emp in activeEmployees) {
-            draftStatuses[emp.id] = savedForDate[emp.id]?.attendanceStatus() ?: AttendanceStatus.PRESENT
+            val saved = savedForDate[emp.id]
+            draftStatuses[emp.id] = saved?.attendanceStatus() ?: AttendanceStatus.PRESENT
+            draftNotes[emp.id] = saved?.note.orEmpty()
         }
     }
 
@@ -395,9 +418,16 @@ fun DailyAttendanceScreen(
 
                 items(activeEmployees, key = { it.id }) { emp ->
                     val currentStatus = draftStatuses[emp.id] ?: AttendanceStatus.PRESENT
+                    val currentNote = draftNotes[emp.id].orEmpty()
+                    val showRemarksSection = currentStatus != AttendanceStatus.PRESENT ||
+                        currentNote.isNotBlank() ||
+                        (expandedRemarkIds[emp.id] == true)
+
                     Card(
                         modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
                         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
                     ) {
                         Column(
@@ -409,7 +439,7 @@ fun DailyAttendanceScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column {
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = emp.name,
                                         style = MaterialTheme.typography.titleMedium,
@@ -427,6 +457,21 @@ fun DailyAttendanceScreen(
                                 }
                                 if (isFriday) {
                                     FridayHolidayBadge()
+                                } else if (currentStatus == AttendanceStatus.PRESENT && currentNote.isBlank() && canEditAttendance) {
+                                    TextButton(
+                                        onClick = {
+                                            expandedRemarkIds[emp.id] = !(expandedRemarkIds[emp.id] ?: false)
+                                        },
+                                        modifier = Modifier.testTag("toggle_remark_button_${emp.id}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.Notes,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.size(4.dp))
+                                        Text(if (expandedRemarkIds[emp.id] == true) "Hide Remarks" else "+ Remarks")
+                                    }
                                 }
                             }
 
@@ -453,6 +498,108 @@ fun DailyAttendanceScreen(
                                                 selectedLabelColor = selFg
                                             )
                                         )
+                                    }
+                                }
+
+                                AnimatedVisibility(visible = showRemarksSection) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 4.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        if (canEditAttendance && !isBusy) {
+                                            if (currentStatus != AttendanceStatus.PRESENT) {
+                                                Text(
+                                                    text = "Quick Leave / Absence Reason",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                                FlowRow(
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    quickRemarkOptions.forEach { reason ->
+                                                        val isSelected = currentNote.equals(reason, ignoreCase = true)
+                                                        AssistChip(
+                                                            onClick = {
+                                                                draftNotes[emp.id] = if (isSelected) "" else reason
+                                                            },
+                                                            label = {
+                                                                Text(
+                                                                    text = reason,
+                                                                    style = MaterialTheme.typography.labelSmall
+                                                                )
+                                                            }
+                                                        )
+                                                    }
+                                                }
+                                            }
+
+                                            OutlinedTextField(
+                                                value = currentNote,
+                                                onValueChange = { draftNotes[emp.id] = it.take(200) },
+                                                label = {
+                                                    Text(
+                                                        if (currentStatus == AttendanceStatus.PRESENT) {
+                                                            "Remarks (Optional)"
+                                                        } else {
+                                                            "Remarks / Leave Reason"
+                                                        }
+                                                    )
+                                                },
+                                                placeholder = {
+                                                    Text("e.g. On leave due to fever / urgent family work")
+                                                },
+                                                leadingIcon = {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Filled.Notes,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary
+                                                    )
+                                                },
+                                                trailingIcon = if (currentNote.isNotEmpty()) {
+                                                    {
+                                                        IconButton(onClick = { draftNotes[emp.id] = "" }) {
+                                                            Icon(
+                                                                imageVector = Icons.Filled.Clear,
+                                                                contentDescription = "Clear remarks"
+                                                            )
+                                                        }
+                                                    }
+                                                } else null,
+                                                maxLines = 2,
+                                                shape = RoundedCornerShape(12.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .testTag("attendance_remark_input_${emp.id}")
+                                            )
+                                        } else if (currentNote.isNotBlank()) {
+                                            Surface(
+                                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                                shape = RoundedCornerShape(10.dp),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Filled.Notes,
+                                                        contentDescription = "Remarks",
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Remarks: $currentNote",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -482,7 +629,8 @@ fun DailyAttendanceScreen(
                                             employeeId = emp.id,
                                             employeeCode = emp.employeeCode,
                                             employeeName = emp.name,
-                                            status = draftStatuses[emp.id] ?: AttendanceStatus.PRESENT
+                                            status = draftStatuses[emp.id] ?: AttendanceStatus.PRESENT,
+                                            note = draftNotes[emp.id].orEmpty().trim().take(200)
                                         )
                                     }
                                     onSaveAttendance(selectedDateIso, marks)
@@ -553,7 +701,8 @@ fun DailyAttendanceScreen(
                                     employeeId = emp.id,
                                     employeeCode = emp.employeeCode,
                                     employeeName = emp.name,
-                                    status = draftStatuses[emp.id] ?: AttendanceStatus.PRESENT
+                                    status = draftStatuses[emp.id] ?: AttendanceStatus.PRESENT,
+                                    note = draftNotes[emp.id].orEmpty().trim().take(200)
                                 )
                             }
                         } else null

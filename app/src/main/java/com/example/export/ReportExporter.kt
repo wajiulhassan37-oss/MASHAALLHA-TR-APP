@@ -53,7 +53,7 @@ object ReportExporter {
         sb.appendLine("\"$companyName - Daily Attendance Report\"")
         sb.appendLine("\"Date\",\"$displayDate\",\"Weekly Holiday\",\"${if (isFri) "Friday (Paid Holiday)" else "Working Day"}\"")
         sb.appendLine()
-        sb.appendLine("Employee ID,Employee Name,Status,Note")
+        sb.appendLine("Employee ID,Employee Name,Status,Remarks")
         val map = records.filter { it.dateIso == dateIso }.associateBy { it.employeeId }
         val activeOrMarked = employees.filter { it.active || map.containsKey(it.id) }
         for (emp in activeOrMarked) {
@@ -166,7 +166,7 @@ object ReportExporter {
         val lineHeight = 16f
 
         val titlePaint = Paint().apply {
-            color = Color.parseColor("#0B4F3A")
+            color = Color.parseColor("#0F294D")
             textSize = 18f
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
@@ -236,7 +236,7 @@ object ReportExporter {
         val map = records.filter { it.dateIso == dateIso }.associateBy { it.employeeId }
         val activeOrMarked = employees.filter { it.active || map.containsKey(it.id) }
         val lines = mutableListOf<String>()
-        lines.add(String.format("%-10s %-24s %-22s %s", "Emp ID", "Name", "Status", "Note"))
+        lines.add(String.format("%-10s %-22s %-18s %s", "Emp ID", "Name", "Status", "Remarks"))
         lines.add("---")
         for (emp in activeOrMarked) {
             val status = if (isFri) {
@@ -244,8 +244,12 @@ object ReportExporter {
             } else {
                 map[emp.id]?.attendanceStatus()?.label ?: "Not Marked"
             }
-            val note = map[emp.id]?.note.orEmpty().take(18)
-            lines.add(String.format("%-10s %-24s %-22s %s", emp.employeeCode, emp.name.take(23), status, note))
+            val remark = map[emp.id]?.note?.trim().orEmpty()
+            val inlineRemark = remark.take(28)
+            lines.add(String.format("%-10s %-22s %-18s %s", emp.employeeCode, emp.name.take(21), status.take(17), inlineRemark))
+            if (remark.length > 28) {
+                lines.add("           Remarks: ${remark.drop(28)}")
+            }
         }
         return lines
     }
