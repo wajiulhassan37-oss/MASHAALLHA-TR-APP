@@ -30,9 +30,14 @@ import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.ManageAccounts
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -109,7 +114,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.APP_OFFICIAL_TITLE
+import com.example.ui.components.BeepAlertPlayer
 import com.example.ui.components.CorporateBrandLogo
+import com.example.ui.components.LeaveNotificationsDialog
 import com.example.ui.theme.BrandDisplayFontFamily
 import com.example.ui.theme.BrandNavy
 import com.example.ui.theme.BrandNavyDeep
@@ -251,7 +258,34 @@ private fun AuthenticatedAppShell(
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
     val lastSyncText by viewModel.lastSyncText.collectAsStateWithLifecycle()
+    val acknowledgedLeaveSig by viewModel.acknowledgedLeaveSignature.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val successSnapshot = (uiState as? UiState.Success<AppDataSnapshot>)?.data
+    val leaveAlerts = if (isAdmin) successSnapshot?.todayLeaveAlerts.orEmpty() else emptyList()
+    val leaveSignature = if (isAdmin) successSnapshot?.todayLeaveSignature.orEmpty() else ""
+    val hasUnacknowledgedLeave = isAdmin &&
+        leaveAlerts.isNotEmpty() &&
+        leaveSignature.isNotBlank() &&
+        leaveSignature != acknowledgedLeaveSig
+
+    var lastBeepedSignature by remember { mutableStateOf("") }
+    var showLeaveAlertsDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isAdmin, leaveSignature, acknowledgedLeaveSig) {
+        if (isAdmin &&
+            leaveAlerts.isNotEmpty() &&
+            leaveSignature.isNotBlank() &&
+            leaveSignature != acknowledgedLeaveSig &&
+            leaveSignature != lastBeepedSignature
+        ) {
+            val anyFromManager = leaveAlerts.any { it.isMarkedByManager }
+            if (anyFromManager || !viewModel.isAdminRecentLocalTodaySave()) {
+                lastBeepedSignature = leaveSignature
+                BeepAlertPlayer.playLeaveAlertBeep(context)
+            }
+        }
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { msg ->
@@ -335,6 +369,42 @@ private fun AuthenticatedAppShell(
                                 }
                             },
                             actions = {
+                                if (isAdmin) {
+                                    IconButton(
+                                        onClick = { showLeaveAlertsDialog = true },
+                                        modifier = Modifier.testTag("topbar_leave_alert_button")
+                                    ) {
+                                        BadgedBox(
+                                            badge = {
+                                                if (leaveAlerts.isNotEmpty()) {
+                                                    Badge(
+                                                        containerColor = if (hasUnacknowledgedLeave) {
+                                                            Color(0xFFEA580C)
+                                                        } else {
+                                                            MaterialTheme.colorScheme.primary
+                                                        }
+                                                    ) {
+                                                        Text("${leaveAlerts.size}")
+                                                    }
+                                                }
+                                            }
+                                        ) {
+                                            Icon(
+                                                imageVector = when {
+                                                    hasUnacknowledgedLeave -> Icons.Filled.NotificationsActive
+                                                    leaveAlerts.isNotEmpty() -> Icons.Filled.Notifications
+                                                    else -> Icons.Filled.NotificationsNone
+                                                },
+                                                contentDescription = "Today Leave Notifications",
+                                                tint = if (hasUnacknowledgedLeave) {
+                                                    Color(0xFFEA580C)
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
                                 IconButton(
                                     onClick = { viewModel.syncWithCloud() },
                                     enabled = !isSyncing,
@@ -506,6 +576,11 @@ private fun AuthenticatedAppShell(
                                                 isOnline = isOnline,
                                                 isSyncing = isSyncing,
                                                 lastSyncText = lastSyncText,
+                                                isLeaveAlertUnacknowledged = hasUnacknowledgedLeave,
+                                                onPlayLeaveBeep = { BeepAlertPlayer.playLeaveAlertBeep(context) },
+                                                onAcknowledgeLeaveAlerts = {
+                                                    viewModel.acknowledgeTodayLeaveAlerts(leaveSignature)
+                                                },
                                                 onSyncNow = viewModel::syncWithCloud,
                                                 onNavigateDailyAttendance = { navigateTo(AppRoutes.ROUTE_DAILY_ATTENDANCE) },
                                                 onNavigateAttendanceHistory = { navigateTo(AppRoutes.ROUTE_ATTENDANCE_HISTORY) },
@@ -604,6 +679,8 @@ private fun AuthenticatedAppShell(
                                                 companyName = snapshot.companyName,
                                                 monthInfo = snapshot.monthInfo,
                                                 summaries = snapshot.payrollSummaries,
+                                                payrollEntries = snapshot.payrollEntries,
+                                                transactions = snapshot.monthTransactions,
                                                 managersCount = snapshot.managers.size,
                                                 isBusy = isBusy,
                                                 isOnline = isOnline,
@@ -615,6 +692,24 @@ private fun AuthenticatedAppShell(
                                                 managerMobile = session.managerMobile,
                                                 onOpenManagers = { navigateTo(AppRoutes.ROUTE_MANAGERS) },
                                                 onUpdateCompanyName = viewModel::updateCompanyName,
+                                                onPreviousMonth = { viewModel.shiftMonth(-1) },
+                                                onNextMonth = { viewModel.shiftMonth(1) },
+                                                onResetAdvancesToZero = { summary, entry, onDone ->
+                                                    viewModel.resetEmployeeAdvancesToZero(
+                                                        snapshot.selectedMonthKey,
+                                                        summary,
+                                                        entry,
+                                                        onDone
+                                                    )
+                                                },
+                                                onUpdateTransaction = { tx, newType, amt, dateDisp, note, summary, entry, onDone ->
+                                                    viewModel.updatePaymentTransaction(
+                                                        tx, newType, amt, dateDisp, note, summary, entry, onDone
+                                                    )
+                                                },
+                                                onDeleteTransaction = { tx, summary, entry, onDone ->
+                                                    viewModel.deletePaymentTransaction(tx, summary, entry, onDone)
+                                                },
                                                 onRequestExportJson = viewModel::exportBackupJson,
                                                 onRestoreBackupJson = viewModel::restoreBackupJson,
                                                 onBeforeSignOut = {
@@ -634,6 +729,7 @@ private fun AuthenticatedAppShell(
                                                     summaries = snapshot.payrollSummaries,
                                                     payrollEntries = snapshot.payrollEntries,
                                                     transactions = snapshot.monthTransactions,
+                                                    monthAttendance = snapshot.monthAttendance,
                                                     isBusy = isBusy,
                                                     onPreviousMonth = { viewModel.shiftMonth(-1) },
                                                     onNextMonth = { viewModel.shiftMonth(1) },
@@ -644,6 +740,51 @@ private fun AuthenticatedAppShell(
                                                     },
                                                     onMarkStatus = { summary, status, entry ->
                                                         viewModel.markPaymentStatus(summary, status, entry)
+                                                    },
+                                                    onResetAdvancesToZero = { summary, entry, onDone ->
+                                                        viewModel.resetEmployeeAdvancesToZero(
+                                                            snapshot.selectedMonthKey,
+                                                            summary,
+                                                            entry,
+                                                            onDone
+                                                        )
+                                                    },
+                                                    onResetTypeToZero = { summary, type, entry, onDone ->
+                                                        viewModel.resetEmployeeTransactionsByTypeToZero(
+                                                            snapshot.selectedMonthKey,
+                                                            summary,
+                                                            type,
+                                                            entry,
+                                                            onDone
+                                                        )
+                                                    },
+                                                    onUpdateBasicSalary = { summary, newBasic, entry, onDone ->
+                                                        viewModel.updateEmployeeBasicSalaryFromPayroll(
+                                                            summary, newBasic, entry, onDone
+                                                        )
+                                                    },
+                                                    onSetTotalDeductions = { summary, newDed, entry, onDone ->
+                                                        viewModel.setEmployeeTotalDeductions(
+                                                            snapshot.selectedMonthKey, summary, newDed, entry, onDone
+                                                        )
+                                                    },
+                                                    onSetCategoryTotal = { summary, type, newTotal, entry, onDone ->
+                                                        viewModel.setEmployeeCategoryTotal(
+                                                            snapshot.selectedMonthKey, summary, type, newTotal, entry, onDone
+                                                        )
+                                                    },
+                                                    onUpdateAttendanceDay = { employee, dateIso, status, note, onDone ->
+                                                        viewModel.updateEmployeeAttendanceDayFromPayroll(
+                                                            employee, dateIso, status, note, onDone
+                                                        )
+                                                    },
+                                                    onUpdateTransaction = { tx, newType, amt, dateDisp, note, summary, entry, onDone ->
+                                                        viewModel.updatePaymentTransaction(
+                                                            tx, newType, amt, dateDisp, note, summary, entry, onDone
+                                                        )
+                                                    },
+                                                    onDeleteTransaction = { tx, summary, entry, onDone ->
+                                                        viewModel.deletePaymentTransaction(tx, summary, entry, onDone)
                                                     },
                                                     onFinalizeMonth = {
                                                         viewModel.finalizeAndLockMonth(
@@ -781,5 +922,18 @@ private fun AuthenticatedAppShell(
                 mainScaffold()
             }
         }
+    }
+
+    if (showLeaveAlertsDialog && isAdmin) {
+        LeaveNotificationsDialog(
+            alerts = leaveAlerts,
+            todayDisplayDate = successSnapshot?.dashboardMetrics?.todayDisplayDate
+                ?: PayrollCalculator.isoToDisplayDate(PayrollCalculator.todayIso()),
+            isUnacknowledged = hasUnacknowledgedLeave,
+            onPlayBeep = { BeepAlertPlayer.playLeaveAlertBeep(context) },
+            onAcknowledge = { viewModel.acknowledgeTodayLeaveAlerts(leaveSignature) },
+            onOpenAttendance = { navigateTo(AppRoutes.ROUTE_DAILY_ATTENDANCE) },
+            onDismiss = { showLeaveAlertsDialog = false }
+        )
     }
 }

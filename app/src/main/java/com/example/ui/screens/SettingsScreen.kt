@@ -19,11 +19,16 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Business
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.ManageAccounts
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Restore
 import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.TableChart
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -31,9 +36,11 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -52,9 +59,17 @@ import androidx.credentials.CredentialManager
 import com.example.auth.signOutAdmin
 import com.example.domain.EmployeeMonthlyPayrollSummary
 import com.example.domain.MonthCalendarInfo
+import com.example.domain.PaymentTransaction
+import com.example.domain.PaymentTransactionType
 import com.example.domain.PayrollCalculator
+import com.example.domain.PayrollEntry
 import com.example.export.ReportExporter
+import com.example.ui.components.AdminAdvanceCorrectionDialog
+import com.example.ui.components.DeleteTransactionConfirmDialog
+import com.example.ui.components.EditPaymentTransactionDialog
 import com.example.ui.components.KeyValueRow
+import com.example.ui.components.ResetAdvanceConfirmDialog
+import com.example.ui.theme.MonoFontFamily
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 
@@ -63,6 +78,8 @@ fun SettingsScreen(
     companyName: String,
     monthInfo: MonthCalendarInfo,
     summaries: List<EmployeeMonthlyPayrollSummary>,
+    payrollEntries: List<PayrollEntry> = emptyList(),
+    transactions: List<PaymentTransaction> = emptyList(),
     managersCount: Int,
     isBusy: Boolean,
     isOnline: Boolean = true,
@@ -74,6 +91,11 @@ fun SettingsScreen(
     managerMobile: String = "",
     onOpenManagers: () -> Unit,
     onUpdateCompanyName: (String) -> Unit,
+    onPreviousMonth: () -> Unit = {},
+    onNextMonth: () -> Unit = {},
+    onResetAdvancesToZero: (EmployeeMonthlyPayrollSummary, PayrollEntry?, () -> Unit) -> Unit = { _, _, _ -> },
+    onUpdateTransaction: (PaymentTransaction, PaymentTransactionType, Double, String, String, EmployeeMonthlyPayrollSummary, PayrollEntry?, () -> Unit) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onDeleteTransaction: (PaymentTransaction, EmployeeMonthlyPayrollSummary, PayrollEntry?, () -> Unit) -> Unit = { _, _, _, _ -> },
     onRequestExportJson: ((String) -> Unit) -> Unit,
     onRestoreBackupJson: (String) -> Unit,
     onBeforeSignOut: () -> Unit,
@@ -88,6 +110,14 @@ fun SettingsScreen(
     var pendingJsonBackup by remember { mutableStateOf<String?>(null) }
     var pendingCsvBackup by remember { mutableStateOf<String?>(null) }
     var pendingRestoreJson by remember { mutableStateOf<String?>(null) }
+    var showAdvanceEditor by remember { mutableStateOf(false) }
+    var quickResetTarget by remember { mutableStateOf<EmployeeMonthlyPayrollSummary?>(null) }
+    var editingTx by remember { mutableStateOf<PaymentTransaction?>(null) }
+    var deletingTx by remember { mutableStateOf<PaymentTransaction?>(null) }
+
+    val entryMap = remember(payrollEntries) { payrollEntries.associateBy { it.employeeId } }
+    val summaryMap = remember(summaries) { summaries.associateBy { it.employee.id } }
+    val advanceSummaries = remember(summaries) { summaries.filter { it.advancePayments > 0.0 } }
 
     val saveJsonLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("application/json")
@@ -359,6 +389,137 @@ fun SettingsScreen(
 
             item {
                 Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_advance_correction_card"),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.EditNote,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column {
+                                Text(
+                                    text = "Admin Advance & Entry Corrections",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Edit any Advance or Payment entry, or reset wrongly added advances to Rs. 0.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                IconButton(onClick = onPreviousMonth) {
+                                    Icon(Icons.Filled.ChevronLeft, contentDescription = "Previous month")
+                                }
+                                Text(
+                                    text = monthInfo.displayTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                IconButton(onClick = onNextMonth) {
+                                    Icon(Icons.Filled.ChevronRight, contentDescription = "Next month")
+                                }
+                            }
+                        }
+
+                        if (advanceSummaries.isEmpty()) {
+                            Text(
+                                text = "No active Advances found for ${monthInfo.displayTitle}.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        } else {
+                            advanceSummaries.forEach { advSummary ->
+                                Surface(
+                                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f),
+                                    shape = RoundedCornerShape(10.dp),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "${advSummary.employee.employeeCode} · ${advSummary.employee.name}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "Advance: ${PayrollCalculator.formatPkr(advSummary.advancePayments)}",
+                                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = MonoFontFamily),
+                                                color = MaterialTheme.colorScheme.error,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                        OutlinedButton(
+                                            enabled = !isBusy,
+                                            onClick = { quickResetTarget = advSummary },
+                                            shape = RoundedCornerShape(8.dp),
+                                            colors = ButtonDefaults.outlinedButtonColors(
+                                                contentColor = MaterialTheme.colorScheme.error
+                                            ),
+                                            modifier = Modifier.testTag("settings_zero_advance_${advSummary.employee.id}")
+                                        ) {
+                                            Icon(
+                                                Icons.Filled.RestartAlt,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.size(4.dp))
+                                            Text("Set to 0")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        Button(
+                            enabled = !isBusy,
+                            onClick = { showAdvanceEditor = true },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("settings_open_advance_manager_button"),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Icon(Icons.Filled.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.size(8.dp))
+                            Text("Edit / Manage All Entries (${transactions.size})")
+                        }
+                    }
+                }
+            }
+
+            item {
+                Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
@@ -443,5 +604,90 @@ fun SettingsScreen(
                 TextButton(onClick = { pendingRestoreJson = null }) { Text("Cancel") }
             }
         )
+    }
+
+    val pendingQuickReset = quickResetTarget
+    if (pendingQuickReset != null) {
+        ResetAdvanceConfirmDialog(
+            summary = pendingQuickReset,
+            isBusy = isBusy,
+            onDismiss = { quickResetTarget = null },
+            onConfirmReset = {
+                onResetAdvancesToZero(pendingQuickReset, entryMap[pendingQuickReset.employee.id]) {
+                    quickResetTarget = null
+                }
+            }
+        )
+    }
+
+    if (showAdvanceEditor) {
+        AdminAdvanceCorrectionDialog(
+            monthInfo = monthInfo,
+            summaries = summaries,
+            payrollEntries = payrollEntries,
+            transactions = transactions,
+            isBusy = isBusy,
+            onPreviousMonth = onPreviousMonth,
+            onNextMonth = onNextMonth,
+            onResetAdvancesToZero = onResetAdvancesToZero,
+            onEditTransaction = { tx -> editingTx = tx },
+            onDeleteTransaction = { tx -> deletingTx = tx },
+            onDismiss = { showAdvanceEditor = false }
+        )
+    }
+
+    val txToEdit = editingTx
+    if (txToEdit != null) {
+        val targetSummary = summaryMap[txToEdit.employeeId]
+        if (targetSummary != null) {
+            EditPaymentTransactionDialog(
+                transaction = txToEdit,
+                isBusy = isBusy,
+                onDismiss = { editingTx = null },
+                onSave = { newType, newAmount, newDate, newNote ->
+                    onUpdateTransaction(
+                        txToEdit,
+                        newType,
+                        newAmount,
+                        newDate,
+                        newNote,
+                        targetSummary,
+                        entryMap[txToEdit.employeeId]
+                    ) {
+                        editingTx = null
+                    }
+                },
+                onDelete = {
+                    onDeleteTransaction(
+                        txToEdit,
+                        targetSummary,
+                        entryMap[txToEdit.employeeId]
+                    ) {
+                        editingTx = null
+                    }
+                }
+            )
+        }
+    }
+
+    val txToDelete = deletingTx
+    if (txToDelete != null) {
+        val targetSummary = summaryMap[txToDelete.employeeId]
+        if (targetSummary != null) {
+            DeleteTransactionConfirmDialog(
+                transaction = txToDelete,
+                isBusy = isBusy,
+                onDismiss = { deletingTx = null },
+                onConfirmDelete = {
+                    onDeleteTransaction(
+                        txToDelete,
+                        targetSummary,
+                        entryMap[txToDelete.employeeId]
+                    ) {
+                        deletingTx = null
+                    }
+                }
+            )
+        }
     }
 }

@@ -26,6 +26,7 @@ import com.example.domain.PayrollCalculator
 import com.example.domain.PayrollEntry
 import com.example.domain.StaffSubmission
 import com.example.domain.TeamRosterDoc
+import com.example.domain.TodayLeaveAlert
 import com.example.sync.AutoSyncScheduler
 import com.example.sync.AutoSyncTimeFormatter
 import com.example.sync.NetworkConnectivityObserver
@@ -91,7 +92,9 @@ data class AppDataSnapshot(
     val payrollSummaries: List<EmployeeMonthlyPayrollSummary>,
     val dashboardMetrics: DashboardMetrics,
     val monthDayCloses: Map<String, DayCloseDoc> = emptyMap(),
-    val todayDayClose: DayCloseDoc? = null
+    val todayDayClose: DayCloseDoc? = null,
+    val todayLeaveAlerts: List<TodayLeaveAlert> = emptyList(),
+    val todayLeaveSignature: String = ""
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -131,6 +134,11 @@ class AppViewModel(
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events: SharedFlow<String> = _events.asSharedFlow()
 
+    private val _acknowledgedLeaveSignature = MutableStateFlow(
+        sessionStore.getAcknowledgedLeaveSignature().orEmpty()
+    )
+    val acknowledgedLeaveSignature: StateFlow<String> = _acknowledgedLeaveSignature.asStateFlow()
+
     private val todayIso: String = PayrollCalculator.todayIso()
     private val currentMonthKey: String = PayrollCalculator.currentMonthKey()
 
@@ -139,6 +147,7 @@ class AppViewModel(
     private var lastSyncedRosterSignature: String? = null
     private val syncedDailyAttendanceKeys = mutableSetOf<String>()
     private val attemptedSubmissionImportIds = mutableSetOf<String>()
+    private var lastAdminLocalTodaySaveAtMs: Long = 0L
 
     init {
         AutoSyncScheduler.schedulePeriodicSync(appContext)
@@ -256,6 +265,9 @@ class AppViewModel(
         val todayDayCloseFlow = repository.observeDayCloseDoc(adminUid, todayIso)
             .unwrapFirestoreErrors("todayDayClose")
 
+        val todayDailyDocFlow = repository.observeDailyAttendanceDoc(adminUid, todayIso)
+            .unwrapFirestoreErrors("todayDailyDoc")
+
         return combine(
             employeesFlow,
             settingsFlow,
@@ -271,6 +283,7 @@ class AppViewModel(
             staffSubmissionsFlow,
             selectedMonthDayClosesFlow,
             todayDayCloseFlow,
+            todayDailyDocFlow,
             _selectedMonthKey,
             _selectedDateIso
         ) { values ->
@@ -288,13 +301,15 @@ class AppViewModel(
             val submissionsRes = values[11] as Result<List<StaffSubmission>>
             val selDayClosesRes = values[12] as Result<List<DayCloseDoc>>
             val todayDayCloseRes = values[13] as Result<DayCloseDoc?>
-            val monthKey = values[14] as String
-            val dateIso = values[15] as String
+            val todayDailyDocRes = values[14] as Result<DailyAttendanceDoc?>
+            val monthKey = values[15] as String
+            val dateIso = values[16] as String
 
             val firstFailure = listOf(
                 empRes, setRes, metasRes, todayAttRes, curEntriesRes,
                 curTxRes, selAttRes, selMetaRes, selEntriesRes, selTxRes,
-                managersRes, submissionsRes, selDayClosesRes, todayDayCloseRes
+                managersRes, submissionsRes, selDayClosesRes, todayDayCloseRes,
+                todayDailyDocRes
             ).firstOrNull { it.isFailure }
 
             if (firstFailure != null) {
@@ -317,6 +332,7 @@ class AppViewModel(
             val staffSubmissions = submissionsRes.getOrThrow()
             val monthDayClosesMap = selDayClosesRes.getOrThrow().associateBy { it.dateIso }
             val todayDayClose = todayDayCloseRes.getOrNull() ?: monthDayClosesMap[todayIso]
+            val todayDailyDoc = todayDailyDocRes.getOrNull()
 
             scheduleAdminSharedSync(companyName, employees, todayMonthAtt + selAtt)
             scheduleStaffSubmissionImport(staffSubmissions)
@@ -377,6 +393,57 @@ class AppViewModel(
                     it.attendanceStatus() == AttendanceStatus.UNPAID_LEAVE
             }
 
+            val dailyMarksByEmpId = todayDailyDoc?.marks?.associateBy { it.employeeId }.orEmpty()
+            val docRole = todayDailyDoc?.markedByRole?.ifBlank { "ADMIN" } ?: "ADMIN"
+            val docMarkerName = todayDailyDoc?.markedByName.orEmpty()
+            val empById = activeEmployees.associateBy { it.id }
+
+            val todayLeaveAlerts = if (todayIsFri) {
+                emptyList()
+            } else {
+                val mergedLeaveMap = LinkedHashMap<String, TodayLeaveAlert>()
+                for (rec in todayRecords) {
+                    val st = rec.attendanceStatus()
+                    if (st == AttendanceStatus.PAID_LEAVE || st == AttendanceStatus.UNPAID_LEAVE) {
+                        val dailyItem = dailyMarksByEmpId[rec.employeeId]
+                        val useDocMarker = dailyItem != null && dailyItem.status == st.name
+                        mergedLeaveMap[rec.employeeId] = TodayLeaveAlert(
+                            employeeId = rec.employeeId,
+                            employeeCode = rec.employeeCode,
+                            employeeName = rec.employeeName,
+                            status = st,
+                            note = rec.note.ifBlank { dailyItem?.note.orEmpty() },
+                            markedByRole = if (useDocMarker) docRole else "ADMIN",
+                            markedByName = if (useDocMarker) docMarkerName else ""
+                        )
+                    }
+                }
+                for (item in todayDailyDoc?.marks.orEmpty()) {
+                    if (!activeIds.contains(item.employeeId) || mergedLeaveMap.containsKey(item.employeeId)) continue
+                    val st = AttendanceStatus.fromRaw(item.status)
+                    if (st == AttendanceStatus.PAID_LEAVE || st == AttendanceStatus.UNPAID_LEAVE) {
+                        val emp = empById[item.employeeId]
+                        mergedLeaveMap[item.employeeId] = TodayLeaveAlert(
+                            employeeId = item.employeeId,
+                            employeeCode = emp?.employeeCode ?: item.employeeCode,
+                            employeeName = emp?.name ?: item.employeeName,
+                            status = st,
+                            note = item.note,
+                            markedByRole = docRole,
+                            markedByName = docMarkerName
+                        )
+                    }
+                }
+                mergedLeaveMap.values.sortedBy { it.employeeCode }
+            }
+            val todayLeaveSignature = if (todayLeaveAlerts.isEmpty()) {
+                ""
+            } else {
+                "$todayIso|" + todayLeaveAlerts.joinToString(";") {
+                    "${it.employeeId}:${it.status.name}:${it.markedByRole}"
+                }
+            }
+
             val curSalaryTotal = PayrollCalculator.round2(curSummaries.sumOf { it.netSalaryPayable })
             val curDeductions = PayrollCalculator.round2(
                 curSummaries.sumOf { it.totalAttendanceDeductions + it.extraDeductions }
@@ -418,7 +485,9 @@ class AppViewModel(
                         remainingSalary = curRemaining
                     ),
                     monthDayCloses = monthDayClosesMap,
-                    todayDayClose = todayDayClose
+                    todayDayClose = todayDayClose,
+                    todayLeaveAlerts = todayLeaveAlerts,
+                    todayLeaveSignature = todayLeaveSignature
                 )
             )
         }
@@ -868,6 +937,9 @@ class AppViewModel(
         existingMonthRecords: List<AttendanceRecord>
     ) {
         viewModelScope.launch {
+            if (isAdmin && dateIso == todayIso) {
+                lastAdminLocalTodaySaveAtMs = System.currentTimeMillis()
+            }
             _isBusy.value = true
             val res = repository.saveDailyAttendanceBatch(
                 ownerAdminUid = adminUid,
@@ -899,6 +971,9 @@ class AppViewModel(
             if (!isAdmin && dateIso != todayNow) {
                 _events.emit("Manager can only close today's day before midnight. Only Admin can close or edit past days.")
                 return@launch
+            }
+            if (isAdmin && dateIso == todayIso) {
+                lastAdminLocalTodaySaveAtMs = System.currentTimeMillis()
             }
             _isBusy.value = true
             if (!marksToSave.isNullOrEmpty() && !PayrollCalculator.isFriday(dateIso)) {
@@ -1069,6 +1144,234 @@ class AppViewModel(
             }
         }
     }
+
+    fun updatePaymentTransaction(
+        transaction: PaymentTransaction,
+        newType: PaymentTransactionType = transaction.transactionType(),
+        newAmountPkr: Double,
+        newDateDisplay: String,
+        newNote: String,
+        summary: EmployeeMonthlyPayrollSummary,
+        existingEntry: PayrollEntry?,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (!isAdmin) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.updatePaymentTransaction(
+                userId = adminUid,
+                transaction = transaction,
+                newType = newType,
+                newAmountPkr = newAmountPkr,
+                newDateDisplay = newDateDisplay,
+                newNote = newNote,
+                summary = summary,
+                existingEntry = existingEntry
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                val rounded = PayrollCalculator.round2(newAmountPkr)
+                _events.emit(
+                    if (rounded <= 0.0) {
+                        "Removed ${transaction.transactionType().label} for ${summary.employee.name}"
+                    } else {
+                        "Updated ${newType.label} to ${PayrollCalculator.formatPkr(rounded)}"
+                    }
+                )
+                onSuccess()
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Failed to update entry")
+            }
+        }
+    }
+
+    fun deletePaymentTransaction(
+        transaction: PaymentTransaction,
+        summary: EmployeeMonthlyPayrollSummary,
+        existingEntry: PayrollEntry?,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (!isAdmin) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.deletePaymentTransaction(
+                userId = adminUid,
+                transaction = transaction,
+                summary = summary,
+                existingEntry = existingEntry
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                _events.emit("Deleted ${transaction.transactionType().label} for ${summary.employee.name}")
+                onSuccess()
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Failed to delete entry")
+            }
+        }
+    }
+
+    fun resetEmployeeAdvancesToZero(
+        monthKey: String,
+        summary: EmployeeMonthlyPayrollSummary,
+        existingEntry: PayrollEntry?,
+        onSuccess: () -> Unit = {}
+    ) = resetEmployeeTransactionsByTypeToZero(
+        monthKey = monthKey,
+        summary = summary,
+        targetType = PaymentTransactionType.ADVANCE,
+        existingEntry = existingEntry,
+        onSuccess = onSuccess
+    )
+
+    fun resetEmployeeTransactionsByTypeToZero(
+        monthKey: String,
+        summary: EmployeeMonthlyPayrollSummary,
+        targetType: PaymentTransactionType,
+        existingEntry: PayrollEntry?,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (!isAdmin) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.resetEmployeeTransactionsByTypeToZero(
+                userId = adminUid,
+                monthKey = monthKey,
+                summary = summary,
+                targetType = targetType,
+                existingEntry = existingEntry
+            )
+            _isBusy.value = false
+            res.onSuccess { removedCount ->
+                _events.emit(
+                    if (removedCount > 0) {
+                        "Reset ${summary.employee.name}'s ${targetType.label} to Rs. 0 ($removedCount removed)"
+                    } else {
+                        "Reset ${summary.employee.name}'s ${targetType.label} to Rs. 0"
+                    }
+                )
+                onSuccess()
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Failed to reset ${targetType.label}")
+            }
+        }
+    }
+
+    fun updateEmployeeBasicSalaryFromPayroll(
+        summary: EmployeeMonthlyPayrollSummary,
+        newBasicSalaryPkr: Double,
+        existingEntry: PayrollEntry?,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (!isAdmin) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.updateEmployeeBasicSalaryFromPayroll(
+                userId = adminUid,
+                summary = summary,
+                newBasicSalaryPkr = newBasicSalaryPkr,
+                existingEntry = existingEntry
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                _events.emit("Updated ${summary.employee.name}'s Basic Salary to ${PayrollCalculator.formatPkr(newBasicSalaryPkr)}")
+                onSuccess()
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Failed to update Basic Salary")
+            }
+        }
+    }
+
+    fun setEmployeeCategoryTotal(
+        monthKey: String,
+        summary: EmployeeMonthlyPayrollSummary,
+        targetType: PaymentTransactionType,
+        newTotalPkr: Double,
+        existingEntry: PayrollEntry?,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (!isAdmin) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.setEmployeeCategoryTotal(
+                userId = adminUid,
+                monthKey = monthKey,
+                summary = summary,
+                targetType = targetType,
+                targetTotalPkr = newTotalPkr,
+                existingEntry = existingEntry
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                _events.emit("Updated ${summary.employee.name}'s ${targetType.label} to ${PayrollCalculator.formatPkr(newTotalPkr)}")
+                onSuccess()
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Failed to update ${targetType.label}")
+            }
+        }
+    }
+
+    fun setEmployeeTotalDeductions(
+        monthKey: String,
+        summary: EmployeeMonthlyPayrollSummary,
+        newTotalDeductionsPkr: Double,
+        existingEntry: PayrollEntry?,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (!isAdmin) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.setEmployeeTotalDeductions(
+                userId = adminUid,
+                monthKey = monthKey,
+                summary = summary,
+                targetTotalDeductionsPkr = newTotalDeductionsPkr,
+                existingEntry = existingEntry
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                _events.emit("Updated ${summary.employee.name}'s Total Deductions to ${PayrollCalculator.formatPkr(newTotalDeductionsPkr)}")
+                onSuccess()
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Failed to update Total Deductions")
+            }
+        }
+    }
+
+    fun updateEmployeeAttendanceDayFromPayroll(
+        employee: Employee,
+        dateIso: String,
+        newStatus: AttendanceStatus,
+        newNote: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (!isAdmin) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.updateSingleEmployeeAttendanceDay(
+                userId = adminUid,
+                employee = employee,
+                dateIso = dateIso,
+                newStatus = newStatus,
+                newNote = newNote
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                _events.emit("Updated ${employee.name} (${PayrollCalculator.isoToDisplayDate(dateIso)}) to ${newStatus.label}")
+                onSuccess()
+            }.onFailure { err ->
+                _events.emit(err.localizedMessage ?: "Failed to update attendance day")
+            }
+        }
+    }
+
+    fun acknowledgeTodayLeaveAlerts(signature: String) {
+        if (signature.isBlank()) return
+        sessionStore.saveAcknowledgedLeaveSignature(signature)
+        _acknowledgedLeaveSignature.value = signature
+    }
+
+    fun isAdminRecentLocalTodaySave(): Boolean =
+        System.currentTimeMillis() - lastAdminLocalTodaySaveAtMs < 5000L
 
     fun markPaymentStatus(
         summary: EmployeeMonthlyPayrollSummary,

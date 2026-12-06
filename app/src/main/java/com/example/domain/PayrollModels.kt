@@ -271,6 +271,19 @@ data class AttendanceMarkInput(
     val note: String = ""
 )
 
+data class TodayLeaveAlert(
+    val employeeId: String,
+    val employeeCode: String,
+    val employeeName: String,
+    val status: AttendanceStatus,
+    val note: String = "",
+    val markedByRole: String = "ADMIN",
+    val markedByName: String = ""
+) {
+    val isMarkedByManager: Boolean
+        get() = markedByRole == "MANAGER"
+}
+
 @Keep
 @IgnoreExtraProperties
 data class StaffSubmission(

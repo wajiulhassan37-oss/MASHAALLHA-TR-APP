@@ -158,6 +158,14 @@ class SessionStore(context: Context) {
 
     fun getLastSyncEpochMillis(): Long = prefs.getLong(KEY_LAST_SYNC_TIME, 0L)
 
+    fun saveAcknowledgedLeaveSignature(signature: String) {
+        prefs.edit()
+            .putString(KEY_ACKNOWLEDGED_LEAVE_SIG, signature)
+            .apply()
+    }
+
+    fun getAcknowledgedLeaveSignature(): String? = prefs.getString(KEY_ACKNOWLEDGED_LEAVE_SIG, null)
+
     fun clearSession() {
         prefs.edit().clear().apply()
     }
@@ -174,5 +182,6 @@ class SessionStore(context: Context) {
         const val KEY_LOGIN_TOKEN = "login_token"
         const val KEY_LAST_SYNC_TEXT = "last_sync_text"
         const val KEY_LAST_SYNC_TIME = "last_sync_time"
+        const val KEY_ACKNOWLEDGED_LEAVE_SIG = "acknowledged_leave_sig"
     }
 }

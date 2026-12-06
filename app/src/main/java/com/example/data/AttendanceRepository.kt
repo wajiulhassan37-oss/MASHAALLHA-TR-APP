@@ -7,8 +7,10 @@ import com.example.auth.ManagerAuthUtils
 import com.example.auth.UserRole
 import com.example.domain.AttendanceMarkInput
 import com.example.domain.AttendanceRecord
+import com.example.domain.AttendanceStatus
 import com.example.domain.CompanySettings
 import com.example.domain.DailyAttendanceDoc
+import com.example.domain.DailyAttendanceMarkItem
 import com.example.domain.DayCloseDoc
 import com.example.domain.Employee
 import com.example.domain.EmployeeMonthlyPayrollSummary
@@ -746,6 +748,827 @@ class AttendanceRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, "users/$userId/payroll_entries")
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updatePaymentTransaction(
+        userId: String,
+        transaction: PaymentTransaction,
+        newType: PaymentTransactionType = transaction.transactionType(),
+        newAmountPkr: Double,
+        newDateDisplay: String,
+        newNote: String,
+        summary: EmployeeMonthlyPayrollSummary,
+        existingEntry: PayrollEntry?
+    ): Result<Unit> {
+        val roundedAmount = PayrollCalculator.round2(newAmountPkr)
+        if (roundedAmount <= 0.0) {
+            return deletePaymentTransaction(
+                userId = userId,
+                transaction = transaction,
+                summary = summary,
+                existingEntry = existingEntry
+            )
+        }
+        val path = "users/$userId/payment_transactions/${transaction.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(transaction.id.isNotBlank()) { "Transaction ID is required." }
+            require(roundedAmount <= 10_000_000.0) { "Amount cannot exceed 10,000,000 PKR." }
+            require(PayrollCalculator.isValidDisplayDate(newDateDisplay)) {
+                "Date must be in DD-MM-YYYY format."
+            }
+            val dateIso = PayrollCalculator.displayToIsoDate(newDateDisplay)
+            val cleanNote = newNote.trim().take(200)
+            val monthKey = transaction.monthKey.ifBlank { summary.monthInfo.monthKey }
+            val empId = transaction.employeeId.ifBlank { summary.employee.id }
+
+            val userDoc = db.collection("users").document(uid)
+            val monthTxList = userDoc.collection("payment_transactions")
+                .whereEqualTo("monthKey", monthKey)
+                .get()
+                .await()
+                .toObjects(PaymentTransaction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .filter { it.employeeId == empId }
+
+            val updatedTxList = monthTxList.map { item ->
+                if (item.id == transaction.id) {
+                    item.copy(
+                        type = newType.name,
+                        amountPkr = roundedAmount,
+                        dateDisplay = newDateDisplay,
+                        dateIso = dateIso,
+                        note = cleanNote
+                    )
+                } else {
+                    item
+                }
+            }
+
+            val txRef = userDoc.collection("payment_transactions").document(transaction.id)
+            val entryRef = userDoc.collection("payroll_entries").document("${monthKey}_${empId}")
+            val entrySnap = entryRef.get().await()
+
+            val batch = db.batch()
+            batch.update(
+                txRef,
+                mapOf(
+                    "type" to newType.name,
+                    "amountPkr" to roundedAmount,
+                    "dateDisplay" to newDateDisplay,
+                    "dateIso" to dateIso,
+                    "note" to cleanNote,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            applyRecalculatedEntryToBatch(
+                batch = batch,
+                entryRef = entryRef,
+                entrySnap = entrySnap,
+                existingEntry = existingEntry,
+                summary = summary,
+                remainingEmpTransactions = updatedTxList
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deletePaymentTransaction(
+        userId: String,
+        transaction: PaymentTransaction,
+        summary: EmployeeMonthlyPayrollSummary,
+        existingEntry: PayrollEntry?
+    ): Result<Unit> {
+        val path = "users/$userId/payment_transactions/${transaction.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(transaction.id.isNotBlank()) { "Transaction ID is required." }
+            val monthKey = transaction.monthKey.ifBlank { summary.monthInfo.monthKey }
+            val empId = transaction.employeeId.ifBlank { summary.employee.id }
+
+            val userDoc = db.collection("users").document(uid)
+            val monthTxList = userDoc.collection("payment_transactions")
+                .whereEqualTo("monthKey", monthKey)
+                .get()
+                .await()
+                .toObjects(PaymentTransaction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .filter { it.employeeId == empId }
+
+            val remainingTxList = monthTxList.filterNot { it.id == transaction.id }
+            val txRef = userDoc.collection("payment_transactions").document(transaction.id)
+            val entryRef = userDoc.collection("payroll_entries").document("${monthKey}_${empId}")
+            val entrySnap = entryRef.get().await()
+
+            val batch = db.batch()
+            batch.delete(txRef)
+            applyRecalculatedEntryToBatch(
+                batch = batch,
+                entryRef = entryRef,
+                entrySnap = entrySnap,
+                existingEntry = existingEntry,
+                summary = summary,
+                remainingEmpTransactions = remainingTxList
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun resetEmployeeAdvancesToZero(
+        userId: String,
+        monthKey: String,
+        summary: EmployeeMonthlyPayrollSummary,
+        existingEntry: PayrollEntry?
+    ): Result<Int> = resetEmployeeTransactionsByTypeToZero(
+        userId = userId,
+        monthKey = monthKey,
+        summary = summary,
+        targetType = PaymentTransactionType.ADVANCE,
+        existingEntry = existingEntry
+    )
+
+    suspend fun resetEmployeeTransactionsByTypeToZero(
+        userId: String,
+        monthKey: String,
+        summary: EmployeeMonthlyPayrollSummary,
+        targetType: PaymentTransactionType,
+        existingEntry: PayrollEntry?
+    ): Result<Int> {
+        val path = "users/$userId/payment_transactions"
+        return try {
+            val uid = requireUserId(userId)
+            val empId = summary.employee.id
+            val userDoc = db.collection("users").document(uid)
+            val monthTxList = userDoc.collection("payment_transactions")
+                .whereEqualTo("monthKey", monthKey)
+                .get()
+                .await()
+                .toObjects(PaymentTransaction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .filter { it.employeeId == empId }
+
+            val matchingTxs = monthTxList.filter { it.transactionType() == targetType }
+            val remainingTxList = monthTxList.filterNot { it.transactionType() == targetType }
+            val entryRef = userDoc.collection("payroll_entries").document("${monthKey}_${empId}")
+            val entrySnap = entryRef.get().await()
+
+            val batch = db.batch()
+            for (tx in matchingTxs) {
+                if (tx.id.isNotBlank()) {
+                    batch.delete(userDoc.collection("payment_transactions").document(tx.id))
+                }
+            }
+            applyRecalculatedEntryToBatch(
+                batch = batch,
+                entryRef = entryRef,
+                entrySnap = entrySnap,
+                existingEntry = existingEntry,
+                summary = summary,
+                remainingEmpTransactions = remainingTxList
+            )
+            batch.commit().await()
+            Result.success(matchingTxs.size)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    private fun applyRecalculatedEntryToBatch(
+        batch: com.google.firebase.firestore.WriteBatch,
+        entryRef: com.google.firebase.firestore.DocumentReference,
+        entrySnap: DocumentSnapshot,
+        existingEntry: PayrollEntry?,
+        summary: EmployeeMonthlyPayrollSummary,
+        remainingEmpTransactions: List<PaymentTransaction>
+    ) {
+        if (!entrySnap.exists()) return
+        val extraPayments = PayrollCalculator.round2(
+            remainingEmpTransactions
+                .filter { it.transactionType() == PaymentTransactionType.EXTRA_PAYMENT }
+                .sumOf { it.amountPkr }
+        )
+        val extraDeductions = PayrollCalculator.round2(
+            remainingEmpTransactions
+                .filter { it.transactionType() == PaymentTransactionType.EXTRA_DEDUCTION }
+                .sumOf { it.amountPkr }
+        )
+        val newOtherAdjustments = PayrollCalculator.round2(extraPayments - extraDeductions)
+        val newAdvances = PayrollCalculator.round2(
+            remainingEmpTransactions
+                .filter { it.transactionType() == PaymentTransactionType.ADVANCE }
+                .sumOf { it.amountPkr }
+        )
+        val newSalaryPaid = PayrollCalculator.round2(
+            remainingEmpTransactions
+                .filter { it.transactionType() == PaymentTransactionType.SALARY_PAYMENT }
+                .sumOf { it.amountPkr }
+        )
+        val lastPayDate = remainingEmpTransactions
+            .filter { it.transactionType() == PaymentTransactionType.SALARY_PAYMENT }
+            .maxByOrNull { it.dateIso }
+            ?.dateDisplay
+            .orEmpty()
+
+        val isFinalized = if (entrySnap.exists()) {
+            entrySnap.getBoolean("finalized") == true
+        } else {
+            existingEntry?.finalized == true
+        }
+        val baseBasic = if (isFinalized && entrySnap.exists()) {
+            entrySnap.getDouble("frozenBasicSalaryPkr") ?: summary.monthlyBasicSalary
+        } else {
+            summary.monthlyBasicSalary
+        }
+        val baseAttDeductions = if (isFinalized && entrySnap.exists()) {
+            entrySnap.getDouble("frozenAttendanceDeductions") ?: summary.totalAttendanceDeductions
+        } else {
+            summary.totalAttendanceDeductions
+        }
+        val newNetSalary = PayrollCalculator.round2(
+            baseBasic - baseAttDeductions + newOtherAdjustments - newAdvances
+        )
+        val newStatus = when {
+            newSalaryPaid <= 0.0 -> PaymentStatus.PENDING.name
+            newSalaryPaid + 0.01 >= newNetSalary -> PaymentStatus.PAID.name
+            else -> PaymentStatus.PARTIAL.name
+        }
+
+        val updates = mutableMapOf<String, Any>(
+            "otherAdjustmentsPkr" to newOtherAdjustments,
+            "advancePaymentsPkr" to newAdvances,
+            "salaryPaidPkr" to newSalaryPaid,
+            "paymentStatus" to newStatus,
+            "lastPaymentDate" to lastPayDate,
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (isFinalized) {
+            updates["frozenNetSalary"] = newNetSalary
+        }
+        batch.update(entryRef, updates)
+    }
+
+    suspend fun updateEmployeeBasicSalaryFromPayroll(
+        userId: String,
+        summary: EmployeeMonthlyPayrollSummary,
+        newBasicSalaryPkr: Double,
+        existingEntry: PayrollEntry?
+    ): Result<Unit> {
+        val monthKey = summary.monthInfo.monthKey
+        val empId = summary.employee.id
+        val path = "users/$userId/employees/$empId"
+        return try {
+            val uid = requireUserId(userId)
+            val roundedBasic = PayrollCalculator.round2(newBasicSalaryPkr)
+            require(roundedBasic in 0.0..10_000_000.0) {
+                "Basic salary must be between 0 and 10,000,000 PKR."
+            }
+
+            val userDoc = db.collection("users").document(uid)
+            val empRef = userDoc.collection("employees").document(empId)
+            val entryRef = userDoc.collection("payroll_entries").document("${monthKey}_${empId}")
+            val entrySnap = entryRef.get().await()
+
+            val batch = db.batch()
+            if (!summary.finalized) {
+                batch.update(
+                    empRef,
+                    mapOf(
+                        "basicSalaryPkr" to roundedBasic,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+
+            if (entrySnap.exists()) {
+                val workingDays = summary.monthInfo.totalWorkingDays.coerceAtLeast(1)
+                val newDaily = PayrollCalculator.calculateDailySalary(roundedBasic, workingDays)
+                val isFinalized = entrySnap.getBoolean("finalized") == true
+                val absentDays = if (isFinalized) {
+                    (entrySnap.getLong("frozenAbsentDays") ?: summary.absentDays.toLong()).toInt()
+                } else {
+                    summary.absentDays
+                }
+                val unpaidLeaves = if (isFinalized) {
+                    (entrySnap.getLong("frozenUnpaidLeaves") ?: summary.unpaidLeaves.toLong()).toInt()
+                } else {
+                    summary.unpaidLeaves
+                }
+                val newAttDed = PayrollCalculator.round2((absentDays + unpaidLeaves) * newDaily)
+                val newNetSalary = PayrollCalculator.round2(
+                    roundedBasic - newAttDed + summary.otherAdjustments - summary.advancePayments
+                )
+                val newStatus = when {
+                    summary.salaryPaid <= 0.0 -> PaymentStatus.PENDING.name
+                    summary.salaryPaid + 0.01 >= newNetSalary -> PaymentStatus.PAID.name
+                    else -> PaymentStatus.PARTIAL.name
+                }
+                val entryUpdates = mutableMapOf<String, Any>(
+                    "paymentStatus" to newStatus,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (isFinalized) {
+                    entryUpdates["frozenBasicSalaryPkr"] = roundedBasic
+                    entryUpdates["frozenDailySalary"] = newDaily
+                    entryUpdates["frozenAttendanceDeductions"] = newAttDed
+                    entryUpdates["frozenNetSalary"] = newNetSalary
+                }
+                batch.update(entryRef, entryUpdates)
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setEmployeeCategoryTotal(
+        userId: String,
+        monthKey: String,
+        summary: EmployeeMonthlyPayrollSummary,
+        targetType: PaymentTransactionType,
+        targetTotalPkr: Double,
+        existingEntry: PayrollEntry?
+    ): Result<Unit> {
+        val path = "users/$userId/payment_transactions"
+        return try {
+            val uid = requireUserId(userId)
+            val roundedTarget = PayrollCalculator.round2(targetTotalPkr)
+            require(roundedTarget in 0.0..10_000_000.0) {
+                "Amount must be between 0 and 10,000,000 PKR."
+            }
+
+            val empId = summary.employee.id
+            val userDoc = db.collection("users").document(uid)
+            val monthTxList = userDoc.collection("payment_transactions")
+                .whereEqualTo("monthKey", monthKey)
+                .get()
+                .await()
+                .toObjects(PaymentTransaction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .filter { it.employeeId == empId }
+
+            val matchingTxs = monthTxList.filter { it.transactionType() == targetType }
+            val keptTxs = monthTxList.filterNot { it.transactionType() == targetType }.toMutableList()
+            val entryRef = userDoc.collection("payroll_entries").document("${monthKey}_${empId}")
+            val entrySnap = entryRef.get().await()
+
+            val batch = db.batch()
+            for (tx in matchingTxs) {
+                if (tx.id.isNotBlank()) {
+                    batch.delete(userDoc.collection("payment_transactions").document(tx.id))
+                }
+            }
+
+            val todayIso = PayrollCalculator.todayIso()
+            val todayDisplay = PayrollCalculator.isoToDisplayDate(todayIso)
+            if (roundedTarget > 0.0) {
+                val newTxRef = userDoc.collection("payment_transactions").document()
+                val note = "Adjusted by Admin"
+                batch.set(
+                    newTxRef,
+                    mapOf(
+                        "userId" to uid,
+                        "monthKey" to monthKey,
+                        "employeeId" to empId,
+                        "employeeCode" to summary.employee.employeeCode,
+                        "employeeName" to summary.employee.name,
+                        "type" to targetType.name,
+                        "amountPkr" to roundedTarget,
+                        "dateDisplay" to todayDisplay,
+                        "dateIso" to todayIso,
+                        "note" to note,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                keptTxs.add(
+                    PaymentTransaction(
+                        id = newTxRef.id,
+                        userId = uid,
+                        monthKey = monthKey,
+                        employeeId = empId,
+                        employeeCode = summary.employee.employeeCode,
+                        employeeName = summary.employee.name,
+                        type = targetType.name,
+                        amountPkr = roundedTarget,
+                        dateDisplay = todayDisplay,
+                        dateIso = todayIso,
+                        note = note
+                    )
+                )
+            }
+
+            if (entrySnap.exists()) {
+                applyRecalculatedEntryToBatch(
+                    batch = batch,
+                    entryRef = entryRef,
+                    entrySnap = entrySnap,
+                    existingEntry = existingEntry,
+                    summary = summary,
+                    remainingEmpTransactions = keptTxs
+                )
+            } else if (roundedTarget > 0.0) {
+                val extraPayments = PayrollCalculator.round2(
+                    keptTxs.filter { it.transactionType() == PaymentTransactionType.EXTRA_PAYMENT }.sumOf { it.amountPkr }
+                )
+                val extraDeductions = PayrollCalculator.round2(
+                    keptTxs.filter { it.transactionType() == PaymentTransactionType.EXTRA_DEDUCTION }.sumOf { it.amountPkr }
+                )
+                val newOtherAdj = PayrollCalculator.round2(extraPayments - extraDeductions)
+                val newAdvances = PayrollCalculator.round2(
+                    keptTxs.filter { it.transactionType() == PaymentTransactionType.ADVANCE }.sumOf { it.amountPkr }
+                )
+                val newPaid = PayrollCalculator.round2(
+                    keptTxs.filter { it.transactionType() == PaymentTransactionType.SALARY_PAYMENT }.sumOf { it.amountPkr }
+                )
+                val newNet = PayrollCalculator.round2(
+                    summary.monthlyBasicSalary - summary.totalAttendanceDeductions + newOtherAdj - newAdvances
+                )
+                val newStatus = when {
+                    newPaid <= 0.0 -> PaymentStatus.PENDING
+                    newPaid + 0.01 >= newNet -> PaymentStatus.PAID
+                    else -> PaymentStatus.PARTIAL
+                }
+                val lastPayDate = keptTxs
+                    .filter { it.transactionType() == PaymentTransactionType.SALARY_PAYMENT }
+                    .maxByOrNull { it.dateIso }
+                    ?.dateDisplay
+                    .orEmpty()
+                batch.set(
+                    entryRef,
+                    buildPayrollEntryCreateMap(
+                        uid = uid,
+                        summary = summary.copy(
+                            otherAdjustments = newOtherAdj,
+                            advancePayments = newAdvances,
+                            salaryPaid = newPaid,
+                            netSalaryPayable = newNet,
+                            paymentStatus = newStatus,
+                            lastPaymentDate = lastPayDate
+                        ),
+                        finalized = false
+                    )
+                )
+            }
+
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setEmployeeTotalDeductions(
+        userId: String,
+        monthKey: String,
+        summary: EmployeeMonthlyPayrollSummary,
+        targetTotalDeductionsPkr: Double,
+        existingEntry: PayrollEntry?
+    ): Result<Unit> {
+        val path = "users/$userId/payroll_entries"
+        return try {
+            val uid = requireUserId(userId)
+            val roundedTarget = PayrollCalculator.round2(targetTotalDeductionsPkr)
+            require(roundedTarget in 0.0..10_000_000.0) {
+                "Deduction amount must be between 0 and 10,000,000 PKR."
+            }
+
+            val empId = summary.employee.id
+            val userDoc = db.collection("users").document(uid)
+            val monthTxList = userDoc.collection("payment_transactions")
+                .whereEqualTo("monthKey", monthKey)
+                .get()
+                .await()
+                .toObjects(PaymentTransaction::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .filter { it.employeeId == empId }
+
+            val existingExtraDedTxs = monthTxList.filter { it.transactionType() == PaymentTransactionType.EXTRA_DEDUCTION }
+            val keptTxs = monthTxList.filterNot { it.transactionType() == PaymentTransactionType.EXTRA_DEDUCTION }.toMutableList()
+            val entryRef = userDoc.collection("payroll_entries").document("${monthKey}_${empId}")
+            val entrySnap = entryRef.get().await()
+
+            val batch = db.batch()
+            for (tx in existingExtraDedTxs) {
+                if (tx.id.isNotBlank()) {
+                    batch.delete(userDoc.collection("payment_transactions").document(tx.id))
+                }
+            }
+
+            val isFinalized = summary.finalized || (entrySnap.exists() && entrySnap.getBoolean("finalized") == true)
+            var updatedAttendanceDeductions = summary.totalAttendanceDeductions
+
+            if (isFinalized) {
+                if (roundedTarget < updatedAttendanceDeductions) {
+                    updatedAttendanceDeductions = roundedTarget
+                }
+            } else if (roundedTarget + 0.001 < summary.totalAttendanceDeductions) {
+                val empAttendance = userDoc.collection("attendance")
+                    .whereEqualTo("monthKey", monthKey)
+                    .get()
+                    .await()
+                    .toObjects(AttendanceRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    .filter {
+                        it.employeeId == empId &&
+                            !PayrollCalculator.isFriday(it.dateIso) &&
+                            (it.attendanceStatus() == AttendanceStatus.ABSENT ||
+                                it.attendanceStatus() == AttendanceStatus.UNPAID_LEAVE)
+                    }
+                    .sortedByDescending { it.dateIso }
+
+                val daily = summary.dailySalary
+                val keepCount = if (daily <= 0.0 || roundedTarget <= 0.0) {
+                    0
+                } else {
+                    kotlin.math.floor((roundedTarget + 0.01) / daily).toInt().coerceIn(0, empAttendance.size)
+                }
+                val toConvert = empAttendance.take((empAttendance.size - keepCount).coerceAtLeast(0))
+                updatedAttendanceDeductions = PayrollCalculator.round2(keepCount * daily)
+
+                for (rec in toConvert) {
+                    val attRef = userDoc.collection("attendance").document(rec.id)
+                    val updatedNote = if (rec.note.isBlank()) {
+                        "Deduction adjusted by Admin"
+                    } else {
+                        "${rec.note.take(170)} (Waived)"
+                    }.take(200)
+                    batch.update(
+                        attRef,
+                        mapOf(
+                            "status" to AttendanceStatus.PAID_LEAVE.name,
+                            "note" to updatedNote,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                    val dailyRef = userDoc.collection("daily_attendance").document(rec.dateIso)
+                    val dailySnap = dailyRef.get().await()
+                    if (dailySnap.exists()) {
+                        val dailyDoc = dailySnap.toObject(
+                            DailyAttendanceDoc::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                        if (dailyDoc != null) {
+                            val newMarks = dailyDoc.marks.map { m ->
+                                val updatedM = if (m.employeeId == empId) {
+                                    m.copy(status = AttendanceStatus.PAID_LEAVE.name, note = updatedNote)
+                                } else m
+                                mapOf(
+                                    "employeeId" to updatedM.employeeId,
+                                    "employeeCode" to updatedM.employeeCode,
+                                    "employeeName" to updatedM.employeeName,
+                                    "status" to updatedM.status,
+                                    "note" to updatedM.note
+                                )
+                            }
+                            batch.update(
+                                dailyRef,
+                                mapOf(
+                                    "marks" to newMarks,
+                                    "markedByRole" to "ADMIN",
+                                    "markedByName" to "Admin",
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
+            val neededExtraDed = PayrollCalculator.round2((roundedTarget - updatedAttendanceDeductions).coerceAtLeast(0.0))
+            val todayIso = PayrollCalculator.todayIso()
+            val todayDisplay = PayrollCalculator.isoToDisplayDate(todayIso)
+            if (neededExtraDed > 0.0) {
+                val txRef = userDoc.collection("payment_transactions").document()
+                val note = "Adjusted Deduction by Admin"
+                batch.set(
+                    txRef,
+                    mapOf(
+                        "userId" to uid,
+                        "monthKey" to monthKey,
+                        "employeeId" to empId,
+                        "employeeCode" to summary.employee.employeeCode,
+                        "employeeName" to summary.employee.name,
+                        "type" to PaymentTransactionType.EXTRA_DEDUCTION.name,
+                        "amountPkr" to neededExtraDed,
+                        "dateDisplay" to todayDisplay,
+                        "dateIso" to todayIso,
+                        "note" to note,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                keptTxs.add(
+                    PaymentTransaction(
+                        id = txRef.id,
+                        userId = uid,
+                        monthKey = monthKey,
+                        employeeId = empId,
+                        employeeCode = summary.employee.employeeCode,
+                        employeeName = summary.employee.name,
+                        type = PaymentTransactionType.EXTRA_DEDUCTION.name,
+                        amountPkr = neededExtraDed,
+                        dateDisplay = todayDisplay,
+                        dateIso = todayIso,
+                        note = note
+                    )
+                )
+            }
+
+            val extraPayments = PayrollCalculator.round2(
+                keptTxs.filter { it.transactionType() == PaymentTransactionType.EXTRA_PAYMENT }.sumOf { it.amountPkr }
+            )
+            val newOtherAdj = PayrollCalculator.round2(extraPayments - neededExtraDed)
+            val newAdvances = PayrollCalculator.round2(
+                keptTxs.filter { it.transactionType() == PaymentTransactionType.ADVANCE }.sumOf { it.amountPkr }
+            )
+            val newPaid = PayrollCalculator.round2(
+                keptTxs.filter { it.transactionType() == PaymentTransactionType.SALARY_PAYMENT }.sumOf { it.amountPkr }
+            )
+            val newNet = PayrollCalculator.round2(
+                summary.monthlyBasicSalary - updatedAttendanceDeductions + newOtherAdj - newAdvances
+            )
+            val newStatus = when {
+                newPaid <= 0.0 -> PaymentStatus.PENDING.name
+                newPaid + 0.01 >= newNet -> PaymentStatus.PAID.name
+                else -> PaymentStatus.PARTIAL.name
+            }
+            val lastPayDate = keptTxs
+                .filter { it.transactionType() == PaymentTransactionType.SALARY_PAYMENT }
+                .maxByOrNull { it.dateIso }
+                ?.dateDisplay
+                .orEmpty()
+
+            if (entrySnap.exists()) {
+                val updates = mutableMapOf<String, Any>(
+                    "otherAdjustmentsPkr" to newOtherAdj,
+                    "advancePaymentsPkr" to newAdvances,
+                    "salaryPaidPkr" to newPaid,
+                    "paymentStatus" to newStatus,
+                    "lastPaymentDate" to lastPayDate,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (isFinalized) {
+                    updates["frozenAttendanceDeductions"] = updatedAttendanceDeductions
+                    updates["frozenNetSalary"] = newNet
+                }
+                batch.update(entryRef, updates)
+            } else if (neededExtraDed > 0.0) {
+                batch.set(
+                    entryRef,
+                    buildPayrollEntryCreateMap(
+                        uid = uid,
+                        summary = summary.copy(
+                            totalAttendanceDeductions = updatedAttendanceDeductions,
+                            otherAdjustments = newOtherAdj,
+                            advancePayments = newAdvances,
+                            salaryPaid = newPaid,
+                            netSalaryPayable = newNet,
+                            paymentStatus = PaymentStatus.fromRaw(newStatus),
+                            lastPaymentDate = lastPayDate
+                        ),
+                        finalized = false
+                    )
+                )
+            }
+
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateSingleEmployeeAttendanceDay(
+        userId: String,
+        employee: Employee,
+        dateIso: String,
+        newStatus: AttendanceStatus,
+        newNote: String
+    ): Result<Unit> {
+        val path = "users/$userId/attendance/${dateIso}_${employee.id}"
+        return try {
+            val uid = requireUserId(userId)
+            require(!PayrollCalculator.isFriday(dateIso)) {
+                "Friday is a paid weekly holiday and cannot be marked."
+            }
+            val monthKey = dateIso.substring(0, 7)
+            val cleanNote = newNote.trim().take(200)
+            val userDoc = db.collection("users").document(uid)
+            val attRef = userDoc.collection("attendance").document("${dateIso}_${employee.id}")
+            val dailyRef = userDoc.collection("daily_attendance").document(dateIso)
+
+            val attSnap = attRef.get().await()
+            val dailySnap = dailyRef.get().await()
+
+            val batch = db.batch()
+            if (attSnap.exists()) {
+                batch.update(
+                    attRef,
+                    mapOf(
+                        "employeeName" to employee.name.trim().take(80),
+                        "employeeCode" to employee.employeeCode.trim().take(20),
+                        "status" to newStatus.name,
+                        "note" to cleanNote,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            } else {
+                batch.set(
+                    attRef,
+                    mapOf(
+                        "userId" to uid,
+                        "employeeId" to employee.id,
+                        "employeeCode" to employee.employeeCode.trim().take(20),
+                        "employeeName" to employee.name.trim().take(80),
+                        "dateIso" to dateIso,
+                        "monthKey" to monthKey,
+                        "status" to newStatus.name,
+                        "note" to cleanNote,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+
+            val existingMarks = if (dailySnap.exists()) {
+                dailySnap.toObject(
+                    DailyAttendanceDoc::class.java,
+                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                )?.marks.orEmpty()
+            } else {
+                emptyList()
+            }
+            val updatedItem = DailyAttendanceMarkItem(
+                employeeId = employee.id,
+                employeeCode = employee.employeeCode.trim().take(20),
+                employeeName = employee.name.trim().take(80),
+                status = newStatus.name,
+                note = cleanNote
+            )
+            val mergedMarks = (existingMarks.filterNot { it.employeeId == employee.id } + updatedItem)
+                .sortedBy { it.employeeCode }
+                .map { m ->
+                    mapOf(
+                        "employeeId" to m.employeeId,
+                        "employeeCode" to m.employeeCode,
+                        "employeeName" to m.employeeName,
+                        "status" to m.status,
+                        "note" to m.note
+                    )
+                }
+
+            if (dailySnap.exists()) {
+                batch.update(
+                    dailyRef,
+                    mapOf(
+                        "marks" to mergedMarks,
+                        "markedByRole" to "ADMIN",
+                        "markedByName" to "Admin",
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            } else {
+                batch.set(
+                    dailyRef,
+                    mapOf(
+                        "userId" to uid,
+                        "dateIso" to dateIso,
+                        "monthKey" to monthKey,
+                        "marks" to mergedMarks,
+                        "markedByRole" to "ADMIN",
+                        "markedByName" to "Admin",
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+            }
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
     }

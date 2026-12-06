@@ -166,4 +166,105 @@ class PayrollCalculatorTest {
         assertEquals(0.0, summary.remainingBalance, 0.001)
         assertEquals(PaymentStatus.PAID, summary.paymentStatus)
     }
+
+    @Test
+    fun `resetting a 25000 advance back to zero restores full net salary payable`() {
+        val emp = Employee(
+            id = "emp_adv",
+            employeeCode = "MT-002",
+            name = "Ahsan Ali",
+            basicSalaryPkr = 40000.0,
+            joiningDate = "01-01-2026",
+            active = true
+        )
+        val withAdvanceEntry = PayrollEntry(
+            monthKey = "2026-12",
+            employeeId = "emp_adv",
+            employeeCode = "MT-002",
+            employeeName = "Ahsan Ali",
+            finalized = false,
+            advancePaymentsPkr = 25000.0,
+            salaryPaidPkr = 0.0,
+            paymentStatus = PaymentStatus.PENDING.name
+        )
+        val advanceTx = listOf(
+            PaymentTransaction(
+                id = "tx_1",
+                employeeId = "emp_adv",
+                monthKey = "2026-12",
+                type = PaymentTransactionType.ADVANCE.name,
+                amountPkr = 25000.0,
+                dateDisplay = "05-12-2026",
+                dateIso = "2026-12-05"
+            )
+        )
+
+        val beforeReset = PayrollCalculator.calculateEmployeeMonthlyPayroll(
+            employee = emp,
+            monthKey = "2026-12",
+            monthAttendance = emptyList(),
+            monthTransactions = advanceTx,
+            existingEntry = withAdvanceEntry
+        )
+        assertEquals(25000.0, beforeReset.advancePayments, 0.001)
+        assertEquals(15000.0, beforeReset.netSalaryPayable, 0.001)
+
+        val clearedEntry = withAdvanceEntry.copy(advancePaymentsPkr = 0.0)
+        val afterReset = PayrollCalculator.calculateEmployeeMonthlyPayroll(
+            employee = emp,
+            monthKey = "2026-12",
+            monthAttendance = emptyList(),
+            monthTransactions = emptyList(),
+            existingEntry = clearedEntry
+        )
+        assertEquals(0.0, afterReset.advancePayments, 0.001)
+        assertEquals(40000.0, afterReset.netSalaryPayable, 0.001)
+        assertEquals(40000.0, afterReset.remainingBalance, 0.001)
+    }
+
+    @Test
+    fun `resetting extra deduction back to zero restores net salary payable`() {
+        val emp = Employee(
+            id = "emp_ded",
+            employeeCode = "MT-002",
+            name = "Waqas Gujjar DM",
+            basicSalaryPkr = 27000.0,
+            joiningDate = "01-01-2026",
+            active = true
+        )
+        val deductionTx = listOf(
+            PaymentTransaction(
+                id = "tx_ded_1",
+                employeeId = "emp_ded",
+                monthKey = "2026-12",
+                type = PaymentTransactionType.EXTRA_DEDUCTION.name,
+                amountPkr = 3000.0,
+                dateDisplay = "06-12-2026",
+                dateIso = "2026-12-06"
+            )
+        )
+        val beforeReset = PayrollCalculator.calculateEmployeeMonthlyPayroll(
+            employee = emp,
+            monthKey = "2026-12",
+            monthAttendance = emptyList(),
+            monthTransactions = deductionTx,
+            existingEntry = null
+        )
+        assertEquals(3000.0, beforeReset.extraDeductions, 0.001)
+        assertEquals(24000.0, beforeReset.netSalaryPayable, 0.001)
+
+        val afterReset = PayrollCalculator.calculateEmployeeMonthlyPayroll(
+            employee = emp,
+            monthKey = "2026-12",
+            monthAttendance = emptyList(),
+            monthTransactions = emptyList(),
+            existingEntry = PayrollEntry(
+                monthKey = "2026-12",
+                employeeId = "emp_ded",
+                otherAdjustmentsPkr = 0.0
+            )
+        )
+        assertEquals(0.0, afterReset.extraDeductions, 0.001)
+        assertEquals(27000.0, afterReset.netSalaryPayable, 0.001)
+    }
 }

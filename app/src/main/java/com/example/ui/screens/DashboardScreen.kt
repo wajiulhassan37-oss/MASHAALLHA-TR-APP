@@ -65,6 +65,7 @@ import com.example.auth.UserRole
 import com.example.domain.PayrollCalculator
 import com.example.ui.AppDataSnapshot
 import com.example.ui.components.APP_OFFICIAL_TITLE
+import com.example.ui.components.AdminLeaveNotificationCard
 import com.example.ui.components.CorporateBrandLogo
 import com.example.ui.components.FridayHolidayBadge
 import com.example.ui.theme.BrandDisplayFontFamily
@@ -89,6 +90,9 @@ fun DashboardScreen(
     isOnline: Boolean = true,
     isSyncing: Boolean = false,
     lastSyncText: String = "Auto-sync active (Every 30m)",
+    isLeaveAlertUnacknowledged: Boolean = false,
+    onPlayLeaveBeep: () -> Unit = {},
+    onAcknowledgeLeaveAlerts: () -> Unit = {},
     onSyncNow: () -> Unit = {},
     onNavigateDailyAttendance: () -> Unit,
     onNavigateAttendanceHistory: () -> Unit,
@@ -264,6 +268,17 @@ fun DashboardScreen(
                     }
                 }
             }
+        }
+
+        if (isAdmin && snapshot.todayLeaveAlerts.isNotEmpty()) {
+            AdminLeaveNotificationCard(
+                alerts = snapshot.todayLeaveAlerts,
+                todayDisplayDate = metrics.todayDisplayDate,
+                isUnacknowledged = isLeaveAlertUnacknowledged,
+                onPlayBeep = onPlayLeaveBeep,
+                onAcknowledge = onAcknowledgeLeaveAlerts,
+                onViewAttendance = onNavigateDailyAttendance
+            )
         }
 
         // Internet Cloud Sync Card
